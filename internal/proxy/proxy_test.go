@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"io"
+	"mime"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -43,7 +44,8 @@ func TestProxyForwardsRangeWithoutBrowserIdentity(t *testing.T) {
 	h.ServeHTTP(w, r)
 	if w.Code != 206 || w.Body.String() != "234" || w.Header().Get("Content-Type") != "video/mp4" ||
 		w.Header().Get("Content-Length") != "3" || w.Header().Get("Content-Range") != "bytes 2-4/10" ||
-		w.Header().Get("Accept-Ranges") != "bytes" || w.Header().Get("Set-Cookie") != "" {
+		w.Header().Get("Accept-Ranges") != "bytes" || w.Header().Get("Set-Cookie") != "" ||
+		w.Header().Get("Content-Disposition") != "" {
 		t.Fatalf("response %d %v %q", w.Code, w.Header(), w.Body.String())
 	}
 }
@@ -239,7 +241,7 @@ func TestMediaReferenceIsOpaqueAndExpires(t *testing.T) {
 		t.Fatal("media reference was missing or contained the destination")
 	}
 	ref := strings.TrimPrefix(path, "/proxy?ref=")
-	if got, preview := h.openReference(ref); got == nil || got.String() != target || !preview {
+	if got := h.openReference(ref); got.target == nil || got.target.String() != target || !got.preview {
 		t.Fatal("issued reference did not round-trip")
 	}
 	replacement := "A"
@@ -258,5 +260,65 @@ func TestMediaReferenceIsOpaqueAndExpires(t *testing.T) {
 	h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 	if w.Code != http.StatusNotFound {
 		t.Errorf("expired reference returned %d", w.Code)
+	}
+}
+
+func TestMediaDownloadStreamsAsAttachment(t *testing.T) {
+	const target = "https://a.fbcdn.net/object?sig=private"
+	for _, tc := range []struct {
+		name, kind, body, byteRange, contentRange, filename string
+		status, want                                        int
+	}{
+		{name: "photo", kind: "image/jpeg", body: "photo", status: 200, want: 200, filename: "gramless-ABC123-02.jpg"},
+		{name: "video resume", kind: "video/mp4", body: "234", byteRange: "bytes=2-4",
+			contentRange: "bytes 2-4/9", status: 206, want: 206, filename: "gramless-ABC123-02.mp4"},
+		{name: "unsupported", kind: "text/html", body: "<p>", status: 200, want: 502},
+		{name: "oversized", kind: "video/mp4", body: "too many bytes", status: 200, want: 502},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHandlerWithLimits(transportFunc(func(r *http.Request) (*http.Response, error) {
+				if r.URL.String() != target || r.Header.Get("Range") != tc.byteRange {
+					t.Error("download changed the upstream media destination or range")
+				}
+				return &http.Response{
+					StatusCode: tc.status, ContentLength: int64(len(tc.body)), Body: io.NopCloser(strings.NewReader(tc.body)),
+					Header: http.Header{
+						"Content-Type": {tc.kind}, "Content-Range": {tc.contentRange},
+						"Content-Disposition": {`attachment; filename="upstream-name.bin"`},
+					},
+				}, nil
+			}), Limits{MaxTransferBytes: 6})
+			path := h.DownloadReference(target, "gramless-ABC123-02")
+			if path == "" || strings.Contains(path, "private") || strings.Contains(path, "ABC123") {
+				t.Fatal("expected an opaque download reference")
+			}
+			r := httptest.NewRequest("GET", path, nil)
+			if tc.byteRange != "" {
+				r.Header.Set("Range", tc.byteRange)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != tc.want {
+				t.Fatalf("download returned %d, want %d", w.Code, tc.want)
+			}
+			disposition := w.Header().Get("Content-Disposition")
+			if tc.filename == "" {
+				if disposition != "" {
+					t.Errorf("error used attachment header %q", disposition)
+				}
+				return
+			}
+			kind, params, err := mime.ParseMediaType(disposition)
+			if err != nil || kind != "attachment" || params["filename"] != tc.filename ||
+				w.Body.String() != tc.body || w.Header().Get("Content-Range") != tc.contentRange {
+				t.Fatalf("download headers %v, body %q", w.Header(), w.Body.String())
+			}
+		})
+	}
+}
+
+func TestDownloadReferenceRejectsUnsafeFilename(t *testing.T) {
+	if got := New().DownloadReference("https://a.fbcdn.net/image.jpg", "../name"); got != "" {
+		t.Fatalf("issued a download reference for an unsafe filename")
 	}
 }

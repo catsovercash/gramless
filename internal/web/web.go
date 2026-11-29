@@ -55,9 +55,9 @@ type pageData struct {
 }
 
 type mediaView struct {
-	Src, Poster, Alt  string
-	Video             bool
-	Slide, Prev, Next int
+	Src, Poster, Alt, DownloadName string
+	Video                          bool
+	Slide, Prev, Next              int
 }
 
 type postView struct {
@@ -75,11 +75,12 @@ type CachePolicy struct {
 func New(provider instagram.Provider, media *proxy.Handler, policy CachePolicy) http.Handler {
 	s := &site{
 		page: template.Must(template.New("page").Funcs(template.FuncMap{
-			"styleURL":   func() string { return styleURL },
-			"mediaURL":   func(raw string) string { return media.Reference(raw, false) },
-			"previewURL": func(raw string) string { return media.Reference(raw, true) },
-			"count":      formatCount,
-			"username":   instagram.ValidUsername,
+			"styleURL":    func() string { return styleURL },
+			"mediaURL":    func(raw string) string { return media.Reference(raw, false) },
+			"previewURL":  func(raw string) string { return media.Reference(raw, true) },
+			"downloadURL": media.DownloadReference,
+			"count":       formatCount,
+			"username":    instagram.ValidUsername,
 		}).Parse(pageHTML)),
 		provider:    provider,
 		profiles:    cache.New[instagram.Profile](policy.ProfileTTL, 512),
@@ -217,8 +218,11 @@ func (s *site) loadPost(ctx context.Context, shortcode string) (postView, error)
 	if len(media) == 0 {
 		return postView{}, instagram.ErrUpstream
 	}
-	if len(media) > 1 {
-		for i := range media {
+	filename := "gramless-" + shortcode
+	for i := range media {
+		media[i].DownloadName = filename
+		if len(media) > 1 {
+			media[i].DownloadName = fmt.Sprintf("%s-%02d", filename, i+1)
 			media[i].Slide = i + 1
 			media[i].Prev = i
 			if i+1 < len(media) {

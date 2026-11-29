@@ -183,12 +183,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "A media reference is required.", http.StatusBadRequest)
 		return
 	}
-	target, preview := h.openReference(query.Get("ref"))
-	if target == nil {
+	ref := h.openReference(query.Get("ref"))
+	if ref.target == nil {
 		http.Error(w, "Media reference is invalid or expired. Reload the page.", http.StatusNotFound)
 		return
 	}
-	req, err := http.NewRequestWithContext(r.Context(), r.Method, target.String(), nil)
+	req, err := http.NewRequestWithContext(r.Context(), r.Method, ref.target.String(), nil)
 	if err != nil {
 		http.Error(w, "Invalid media URL.", http.StatusBadRequest)
 		return
@@ -208,11 +208,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		req.Header.Set("Range", value)
 	}
 
-	if r.Method == http.MethodGet && len(r.Header.Values("Range")) == 0 && preview {
+	if r.Method == http.MethodGet && len(r.Header.Values("Range")) == 0 && ref.preview {
 		h.servePreview(w, req)
 		return
 	}
-	h.serveMedia(w, req)
+	h.serveMedia(w, req, ref.downloadName)
 }
 
 type mediaFailure struct {
@@ -231,13 +231,17 @@ func (f mediaFailure) serve(w http.ResponseWriter) {
 	http.Error(w, f.message, f.status)
 }
 
-func (h *Handler) serveMedia(w http.ResponseWriter, req *http.Request) {
+func (h *Handler) serveMedia(w http.ResponseWriter, req *http.Request, downloadName string) {
 	resp, failure := h.fetchMedia(req)
 	if failure.status != 0 {
 		failure.serve(w)
 		return
 	}
 	defer resp.Body.Close()
+	if downloadName != "" {
+		filename := downloadName + mediaExtension(resp.Header.Get("Content-Type"))
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
+	}
 	h.streamMedia(w, req, resp)
 }
 
@@ -299,7 +303,7 @@ func (h *Handler) validateMedia(req *http.Request, resp *http.Response) mediaFai
 	}
 	contentType := resp.Header.Get("Content-Type")
 	encoding := resp.Header.Get("Content-Encoding")
-	if !mediaTypeAllowed(contentType) || (encoding != "" && !strings.EqualFold(encoding, "identity")) {
+	if mediaExtension(contentType) == "" || (encoding != "" && !strings.EqualFold(encoding, "identity")) {
 		failure := mediaFailure{status: http.StatusBadGateway, message: "Unsupported media response."}
 		if resp.StatusCode == http.StatusPartialContent {
 			failure.contentRange = contentRange
@@ -403,16 +407,22 @@ func copyHeader(dst, src http.Header, name string) {
 	}
 }
 
-func mediaTypeAllowed(raw string) bool {
+func mediaExtension(raw string) string {
 	kind, _, err := mime.ParseMediaType(raw)
 	if err != nil {
-		return false
+		return ""
 	}
 	switch kind {
-	case "image/jpeg", "image/png", "image/gif", "image/webp", "image/avif", "image/heic",
-		"image/heif", "video/mp4", "video/webm", "video/quicktime", "video/ogg":
-		return true
+	case "image/jpeg":
+		return ".jpg"
+	case "video/quicktime":
+		return ".mov"
+	case "video/ogg":
+		return ".ogv"
+	case "image/png", "image/gif", "image/webp", "image/avif", "image/heic", "image/heif", "video/mp4", "video/webm":
+		_, subtype, _ := strings.Cut(kind, "/")
+		return "." + subtype
 	default:
-		return false
+		return ""
 	}
 }

@@ -315,6 +315,7 @@ func TestPostCarouselArrowsTargetHiddenMarkers(t *testing.T) {
 		`<span class="slide-target" id="slide-2" hidden></span>`,
 		`href="#slide-2" aria-label="Next slide"`, `href="#slide-1" aria-label="Previous slide"`,
 		"1 / 2", "2 / 2", `<video controls playsinline preload="none"`,
+		`aria-label="Download photo from slide 1"`, `aria-label="Download video from slide 2"`,
 	} {
 		if w.Code != 200 || !strings.Contains(body, fragment) {
 			t.Errorf("carousel response %d is missing %q", w.Code, fragment)
@@ -336,7 +337,8 @@ func TestSingleMediaPostHasNoCarouselControls(t *testing.T) {
 	w := testRequest(h, "/p/AbCdEf12345")
 	body := w.Body.String()
 	if w.Code != 200 || !strings.Contains(body, `<video controls playsinline preload="metadata"`) ||
-		strings.Contains(body, `aria-label="Post carousel"`) || strings.Contains(body, "Next slide") {
+		strings.Contains(body, `aria-label="Post carousel"`) || strings.Contains(body, "Next slide") ||
+		strings.Count(body, ">Download video</a>") != 1 {
 		t.Fatalf("single media post: status %d, body %s", w.Code, body)
 	}
 }

@@ -116,7 +116,7 @@ func (h *Handler) servePreview(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		if load == nil {
-			h.serveMedia(w, req)
+			h.serveMedia(w, req, "")
 			return
 		}
 		if leader {
@@ -139,7 +139,7 @@ func (h *Handler) servePreview(w http.ResponseWriter, req *http.Request) {
 				continue
 			}
 		}
-		h.serveMedia(w, req)
+		h.serveMedia(w, req, "")
 		return
 	}
 }

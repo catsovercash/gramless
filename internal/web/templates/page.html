@@ -81,18 +81,22 @@
         {{range .Media}}
         <li class="carousel-slide">
           <span class="slide-target" id="slide-{{.Slide}}" hidden></span>
-          {{template "post-media" .}}
-          <span class="slide-count" aria-hidden="true">{{.Slide}} / {{len $.Media}}</span>
-          {{if .Prev}}<a class="slide-arrow slide-prev" href="#slide-{{.Prev}}" aria-label="Previous slide"><span aria-hidden="true">‹</span></a>{{end}}
-          {{if .Next}}<a class="slide-arrow slide-next" href="#slide-{{.Next}}" aria-label="Next slide"><span aria-hidden="true">›</span></a>{{end}}
+          <div class="slide-media">
+            {{template "post-media" .}}
+            <span class="slide-count" aria-hidden="true">{{.Slide}} / {{len $.Media}}</span>
+            {{if .Prev}}<a class="slide-arrow slide-prev" href="#slide-{{.Prev}}" aria-label="Previous slide"><span aria-hidden="true">‹</span></a>{{end}}
+            {{if .Next}}<a class="slide-arrow slide-next" href="#slide-{{.Next}}" aria-label="Next slide"><span aria-hidden="true">›</span></a>{{end}}
+          </div>
+          {{template "post-download" .}}
         </li>
         {{end}}
       </ol>
     </div>
     {{else}}
-    <div class="media">
-      {{template "post-media" (index .Media 0)}}
-    </div>
+    {{with index .Media 0}}
+    <div class="media">{{template "post-media" .}}</div>
+    {{template "post-download" .}}
+    {{end}}
     {{end}}
     {{with .Post}}
     {{if .Caption}}<p class="prose">{{.Caption}}</p>{{end}}
@@ -121,4 +125,10 @@
 {{else}}
 <img src="{{mediaURL .Src}}" alt="{{if .Alt}}{{.Alt}}{{else}}Post image{{end}}" loading="lazy" decoding="async">
 {{end}}
+{{end}}
+
+{{define "post-download"}}
+{{$kind := "photo"}}{{if .Video}}{{$kind = "video"}}{{end}}
+{{$slide := .Slide}}
+{{with downloadURL .Src .DownloadName}}<div class="download-action"><a href="{{.}}"{{if $slide}} aria-label="Download {{$kind}} from slide {{$slide}}"{{end}}>Download {{$kind}}</a></div>{{end}}
 {{end}}

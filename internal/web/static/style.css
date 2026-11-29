@@ -55,7 +55,7 @@ button:hover { background: #d9d9d9; }
 .tile-type { position: absolute; right: .25rem; top: .25rem; background: #0e0e0e; border-radius: .2rem; padding: .1rem .25rem; font-size: .7rem; }
 .tile-fallback { align-self: center; justify-self: center; text-align: center; font-size: .8rem; }
 .post-pages { display: flex; justify-content: center; margin-top: 1.25rem; }
-.next-page {
+.next-page, .download-action > a {
   display: grid;
   place-items: center;
   min-height: 3.5rem;
@@ -66,40 +66,43 @@ button:hover { background: #d9d9d9; }
   font: 650 1.25rem/1.2 ui-monospace, monospace;
   text-decoration: none;
 }
-.next-page:hover { background: var(--border); }
+.next-page:hover, .download-action > a:hover { background: var(--border); }
 
 .post { max-width: 42rem; margin-inline: auto; }
 .post-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .4rem 1rem; margin-bottom: 1rem; }
 .post-heading h1 { font-size: 1.35rem; overflow-wrap: anywhere; }
 .post-heading time { font-size: .88rem; }
 .media img, .media video { display: block; width: 100%; max-height: 85vh; object-fit: contain; border: 1px solid var(--border); border-radius: .35rem; background: var(--surface); }
+.download-action { display: flex; justify-content: flex-end; padding-block-start: .25rem; }
 .carousel-frame { position: relative; }
 .carousel {
   position: relative;
   margin: 0;
   padding: 0;
-  aspect-ratio: 4 / 5;
-  max-height: 72vh;
   overflow: hidden;
   list-style: none;
-  border: 1px solid var(--border);
-  border-radius: .5rem;
-  background: var(--surface);
 }
 .carousel:focus-visible { outline: 2px solid #d7e4ff; outline-offset: 3px; }
 .slide-target[hidden] { display: none; }
 .carousel-slide {
   display: none;
-  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-  position: absolute;
-  inset: 0;
   min-width: 0;
 }
-.carousel-slide:first-child { display: grid; }
+.carousel-slide:first-child { display: block; }
 /* The fragment selects a slide via a hidden marker with no scroll position. */
 .carousel:has(.slide-target:target) .carousel-slide { display: none; }
-.carousel .carousel-slide:has(> .slide-target:target) { display: grid; }
-.carousel-slide img, .carousel-slide video { display: block; width: 100%; height: 100%; object-fit: contain; }
+.carousel .carousel-slide:has(> .slide-target:target) { display: block; }
+.slide-media {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 5;
+  max-height: 72vh;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: .5rem;
+  background: var(--surface);
+}
+.slide-media img, .slide-media video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .slide-arrow, .slide-count { position: absolute; background: #0e0e0edb; color: #fff; }
 .slide-arrow {
   display: grid;
@@ -128,9 +131,7 @@ button:hover { background: #d9d9d9; }
     scrollbar-width: none;
   }
   .carousel:not(:has(.slide-target:target)) > .carousel-slide {
-    display: grid;
-    position: relative;
-    inset: auto;
+    display: block;
     flex: 0 0 100%;
     scroll-snap-align: start;
     scroll-snap-stop: always;
@@ -139,7 +140,8 @@ button:hover { background: #d9d9d9; }
   .carousel:not(:has(.slide-target:target))::scroll-button(*) {
     position: absolute;
     z-index: 1;
-    inset-block-start: 50%;
+    /* Center on the media card above the download row. */
+    inset-block-start: calc(50% - 1.875rem);
     translate: 0 -50%;
     width: 2.75rem;
     height: 2.75rem;
