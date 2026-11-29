@@ -24,7 +24,8 @@ func TestProxyForwardsRangeWithoutBrowserIdentity(t *testing.T) {
 			}
 		}
 		return &http.Response{
-			StatusCode: http.StatusPartialContent,
+			StatusCode:    http.StatusPartialContent,
+			ContentLength: 3,
 			Header: http.Header{
 				"Content-Type": {"video/mp4"}, "Content-Length": {"3"}, "Content-Range": {"bytes 2-4/10"},
 				"Accept-Ranges": {"bytes"}, "Set-Cookie": {"track=1"},
@@ -83,5 +84,122 @@ func TestProxyRejectsMalformedPartialContent(t *testing.T) {
 	h.ServeHTTP(w, r)
 	if w.Code != 502 {
 		t.Fatalf("partial response lacking Content-Range: status %d", w.Code)
+	}
+}
+
+func TestMediaBudget(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	h := newHandlerWithLimits(transportFunc(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/slow.jpg":
+			close(entered)
+			<-release
+		case "/video.mp4":
+			if got := r.Header.Get("Range"); got != "bytes=2-5" {
+				t.Errorf("upstream range = %q, want bytes=2-5", got)
+			}
+			return &http.Response{StatusCode: 206, Header: http.Header{
+				"Content-Type": {"video/mp4"}, "Content-Range": {"bytes 2-5/20"}, "Content-Length": {"4"},
+			}, ContentLength: 4, Body: io.NopCloser(strings.NewReader("2345"))}, nil
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"image/jpeg"}},
+			ContentLength: 5, Body: io.NopCloser(strings.NewReader("12345"))}, nil
+	}), Limits{ConcurrentStreams: 1, MaxTransferBytes: 4})
+	request := func(path string) *http.Request {
+		return httptest.NewRequest("GET", "/proxy?url=https://a.fbcdn.net/"+path, nil)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.ServeHTTP(httptest.NewRecorder(), request("slow.jpg&preview=1"))
+	}()
+	<-entered
+	busy := httptest.NewRecorder()
+	h.ServeHTTP(busy, request("next.jpg"))
+	close(release)
+	<-done
+	if busy.Code != 503 || busy.Header().Get("Retry-After") == "" {
+		t.Errorf("saturated proxy returned %d with headers %v", busy.Code, busy.Header())
+	}
+	for _, path := range []string{"large.jpg", "large.jpg&preview=1"} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, request(path))
+		if w.Code != 502 || strings.Contains(w.Body.String(), "12345") {
+			t.Errorf("oversized media returned %d %q", w.Code, w.Body.String())
+		}
+	}
+	seek := request("video.mp4")
+	seek.Header.Set("Range", "bytes=2-")
+	partial := httptest.NewRecorder()
+	h.ServeHTTP(partial, seek)
+	if partial.Code != 206 || partial.Header().Get("Content-Range") != "bytes 2-5/20" || partial.Body.String() != "2345" {
+		t.Errorf("video seek returned %d %v %q", partial.Code, partial.Header(), partial.Body.String())
+	}
+}
+
+func TestUnknownMediaSizeAbortsAtBudget(t *testing.T) {
+	h := newHandlerWithLimits(transportFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"image/jpeg"}},
+			ContentLength: -1, Body: io.NopCloser(strings.NewReader("12345"))}, nil
+	}), Limits{ConcurrentStreams: 1, MaxTransferBytes: 4})
+	w := httptest.NewRecorder()
+	defer func() {
+		if aborted := recover(); aborted != http.ErrAbortHandler || w.Body.String() != "1234" {
+			t.Errorf("oversized stream wrote %q and aborted with %v", w.Body.String(), aborted)
+		}
+	}()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/proxy?url=https://a.fbcdn.net/image.jpg", nil))
+}
+
+func TestProxyRejectsInconsistentPartialResponses(t *testing.T) {
+	for _, tc := range []struct {
+		name, contentRange, body string
+		length                   int64
+		wantStatus               int
+		wantAbort                bool
+	}{
+		{name: "disjoint", contentRange: "bytes 6-8/10", body: "678", length: 3, wantStatus: 502},
+		{name: "contradictory length", contentRange: "bytes 2-4/10", body: "23", length: 2, wantStatus: 502},
+		{name: "truncated chunked", contentRange: "bytes 2-4/10", body: "23", length: -1, wantStatus: 206, wantAbort: true},
+		{name: "valid subset", contentRange: "bytes 3-4/10", body: "34", length: -1, wantStatus: 206},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHandler(transportFunc(func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: 206, Header: http.Header{
+					"Content-Type": {"video/mp4"}, "Content-Range": {tc.contentRange},
+				}, ContentLength: tc.length, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+			}))
+			r := httptest.NewRequest("GET", "/proxy?url=https://a.fbcdn.net/video.mp4", nil)
+			r.Header.Set("Range", "bytes=2-4")
+			w := httptest.NewRecorder()
+			defer func() {
+				aborted := recover()
+				if (tc.wantAbort && aborted != http.ErrAbortHandler) || (!tc.wantAbort && aborted != nil) {
+					t.Errorf("stream abort = %v, want abort %v", aborted, tc.wantAbort)
+				}
+				if w.Code != tc.wantStatus {
+					t.Errorf("response status = %d, want %d", w.Code, tc.wantStatus)
+				}
+			}()
+			h.ServeHTTP(w, r)
+		})
+	}
+}
+
+func TestMediaRedirectDrainRespectsTransferBudget(t *testing.T) {
+	redirectBody := strings.NewReader("12345678")
+	h := newHandlerWithLimits(transportFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/redirect" {
+			return &http.Response{StatusCode: 302, Header: http.Header{"Location": {"/image.jpg"}},
+				ContentLength: 8, Body: io.NopCloser(redirectBody)}, nil
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"image/jpeg"}},
+			ContentLength: 4, Body: io.NopCloser(strings.NewReader("1234"))}, nil
+	}), Limits{ConcurrentStreams: 1, MaxTransferBytes: 4})
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/proxy?url=https://a.fbcdn.net/redirect", nil))
+	if w.Code != 200 || w.Body.String() != "1234" || redirectBody.Len() < 4 {
+		t.Fatalf("status %d, response %q, consumed %d redirect bytes", w.Code, w.Body.String(), 8-redirectBody.Len())
 	}
 }

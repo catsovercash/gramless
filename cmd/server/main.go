@@ -13,6 +13,18 @@ import (
 	"gramless/internal/web"
 )
 
+func positiveIntEnv(name string, bits int) int64 {
+	value := os.Getenv(name)
+	if value == "" {
+		return 0
+	}
+	number, err := strconv.ParseInt(value, 10, bits)
+	if err != nil || number <= 0 {
+		log.Fatalf("%s must be a positive integer", name)
+	}
+	return number
+}
+
 func main() {
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -42,9 +54,13 @@ func main() {
 		transport.Proxy = http.ProxyURL(endpoint)
 	}
 	provider := instagram.NewHTTPProvider(&http.Client{Transport: transport}, os.Getenv("USER_AGENT"))
+	media := proxy.NewWithLimits(proxy.Limits{
+		ConcurrentStreams: int(positiveIntEnv("MEDIA_MAX_STREAMS", strconv.IntSize)),
+		MaxTransferBytes:  positiveIntEnv("MEDIA_MAX_TRANSFER_BYTES", 64),
+	})
 	server := &http.Server{
 		Addr:              ":" + port,
-		Handler:           web.New(provider, proxy.New(), ttl),
+		Handler:           web.New(provider, media, ttl),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      100 * time.Second,

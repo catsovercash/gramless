@@ -178,7 +178,7 @@ func (h *Handler) fillPreview(w http.ResponseWriter, req *http.Request, key stri
 	case image.body != nil:
 		image.serve(w)
 	default:
-		streamMedia(w, req, resp)
+		h.streamMedia(w, req, resp)
 	}
 }
 

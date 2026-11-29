@@ -4,17 +4,22 @@ package instagram
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"time"
 )
 
 var (
-	ErrNotFound    = errors.New("Instagram content not found")
-	ErrPrivate     = errors.New("Instagram content is private or restricted")
-	ErrRateLimited = errors.New("Instagram rate limit reached")
-	ErrBusy        = errors.New("Instagram request queue is full")
-	ErrUpstream    = errors.New("Instagram returned an unavailable or unexpected response")
+	ErrNotFound           = errors.New("Instagram content not found")
+	ErrPrivate            = errors.New("Instagram content is private or restricted")
+	ErrRateLimited        = errors.New("Instagram rate limit reached")
+	ErrBusy               = errors.New("Instagram request queue is full")
+	ErrUpstream           = errors.New("Instagram returned an unavailable or unexpected response")
+	ErrLoginRequired      = fmt.Errorf("%w: sign-in required", ErrUpstream)
+	ErrUpstreamTimeout    = fmt.Errorf("%w: request timed out", ErrUpstream)
+	ErrUpstreamNetwork    = fmt.Errorf("%w: network error", ErrUpstream)
+	ErrUnexpectedResponse = fmt.Errorf("%w: invalid status or content", ErrUpstream)
 )
 
 // RateLimitError reports when this instance can resume upstream requests.

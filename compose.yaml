@@ -6,5 +6,7 @@ services:
     environment:
       PORT: "8080"
       CACHE_TTL: "${CACHE_TTL:-7m}"
+      MEDIA_MAX_STREAMS: "${MEDIA_MAX_STREAMS:-16}"
+      MEDIA_MAX_TRANSFER_BYTES: "${MEDIA_MAX_TRANSFER_BYTES:-67108864}"
     read_only: true
     restart: unless-stopped

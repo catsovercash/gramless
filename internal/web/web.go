@@ -113,7 +113,7 @@ func (s *site) home(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		render(w, http.StatusBadRequest, pageData{
-			Home: true, Query: query, Message: "Enter an Instagram username, post URL, or shortcode.",
+			Home: true, Query: query, Message: "Enter a username, p/SHORTCODE, or an Instagram link.",
 		})
 		return
 	}
@@ -254,6 +254,14 @@ func (s *site) errorDetails(w http.ResponseWriter, err error) (status int, title
 			w.Header().Set("Retry-After", retryAt.Format(http.TimeFormat))
 		}
 		return http.StatusTooManyRequests, "Instagram rate limit reached", "Please try again later."
+	case errors.Is(err, instagram.ErrLoginRequired):
+		return http.StatusBadGateway, "Instagram requested sign-in", "Instagram requested sign-in from this Gramless instance."
+	case errors.Is(err, instagram.ErrUpstreamTimeout):
+		return http.StatusGatewayTimeout, "Instagram timed out", "Instagram took too long to respond. Try again later."
+	case errors.Is(err, instagram.ErrUpstreamNetwork):
+		return http.StatusBadGateway, "Instagram connection failed", "Gramless could not complete its request to Instagram. Try again later."
+	case errors.Is(err, instagram.ErrUnexpectedResponse):
+		return http.StatusBadGateway, "Unexpected Instagram response", "Gramless could not read Instagram's response. Try again later."
 	case errors.Is(err, instagram.ErrBusy):
 		w.Header().Set("Retry-After", "2")
 		return http.StatusServiceUnavailable, "Gramless is busy", "The instance is handling several lookups. Try again shortly."

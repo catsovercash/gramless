@@ -15,13 +15,6 @@ func searchPath(query string) string {
 	if strings.HasPrefix(query, "@") {
 		return profilePath(query[1:])
 	}
-	if instagram.ValidShortcode(query) {
-		// Most modern shortcodes have 11 characters. Case and hyphens give
-		// a useful default when the input could also be a username.
-		if strings.Contains(query, "-") || (len(query) == 11 && query != strings.ToLower(query)) {
-			return "/p/" + query
-		}
-	}
 	if path := profilePath(query); path != "" {
 		return path
 	}

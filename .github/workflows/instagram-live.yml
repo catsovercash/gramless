@@ -1,0 +1,27 @@
+name: Instagram live check
+
+on:
+  schedule:
+    - cron: '23 2 * * 2'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  instagram:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.x'
+          cache: false
+      - name: Check anonymous Instagram access
+        env:
+          GRAMLESS_LIVE_PROFILE: nasa
+          GRAMLESS_LIVE_POST: ${{ vars.GRAMLESS_LIVE_POST }}
+        run: go test -count=1 -v ./internal/instagram -run '^TestLiveInstagram$'

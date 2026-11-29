@@ -9,6 +9,8 @@ The Docker Compose service publishes port 8080 on the host’s loopback interfac
 | `PORT` | `8080` | HTTP port when running the Go server directly |
 | `CACHE_TTL` | `7m` | Cache lifetime for profiles, older batches, and posts |
 | `USER_AGENT` | Desktop browser user agent | Optional override for Instagram metadata requests |
+| `MEDIA_MAX_STREAMS` | `16` | Concurrent upstream media requests per instance |
+| `MEDIA_MAX_TRANSFER_BYTES` | `67108864` (64 MiB) | Maximum body bytes per upstream media response |
 | `HTTP_PROXY` | Direct | Optional HTTP(S) proxy for Instagram metadata. Media uses direct connections with public IP validation. |
 
 Instagram sees the instance’s outbound IP. If you host Gramless on your home connection, that is usually your home public IP. Public instance operators can see incoming requests. Sponsored posts published by an account can still appear in its public grid.
@@ -19,13 +21,15 @@ Visitors opening the same uncached profile, post, or older batch share one fetch
 
 On an Instagram 429, new metadata fetches pause for the upstream `Retry-After` duration or one minute when there is no usable header. Gramless can still serve pages whose cache entries are fresh. Older batches also need their profile in the cache.
 
-Avatars and grid thumbnails can share a CDN fetch and stay in memory for up to two minutes, subject to the upstream freshness headers. The cache holds up to 128 images of 256 KiB each with a known content length. Grid tiles use smaller source variants when supplied. Video, range requests, and full-size post media continue to stream through the proxy.
+Avatars and grid thumbnails can share a CDN fetch and stay in memory for up to two minutes, subject to the upstream freshness headers. The cache holds up to 128 images of 256 KiB each with a known content length. Grid tiles use smaller source variants when supplied. Video, range requests, and full-size post media stream through the proxy.
+
+All upstream media fetches share the concurrency cap, including preview misses and fallback streams. Cached previews can still be served when the cap is reached. The proxy returns 503 with `Retry-After` when all slots are in use. For video seeking, the proxy bounds single byte ranges to the transfer limit and preserves the upstream 206 and `Content-Range`. A full response over the limit is rejected when its size is known and aborted at the limit otherwise. Public instance operators can also rate-limit `/proxy` at the HTTPS reverse proxy.
 
 Confirmed missing profiles and posts are cached for 30 seconds. Rate limits, blocks, and older-page errors remain retryable.
 
 ## Diagnostics
 
-Open `http://localhost:8080/-/metrics` to see per-instance counters. Compare them before and after a test. The metadata and media sections count incoming requests, upstream fetches, upstream 429s, and cache activity. The metadata `response_429` counter also includes responses served during an active cooldown.
+Open `http://localhost:8080/-/metrics` to see per-instance counters. Compare them before and after a test. The metadata and media sections count incoming requests, upstream fetches, upstream 429s, and cache activity. The metadata `response_429` counter also includes responses served during an active cooldown. The upstream metadata counters distinguish login redirects (`upstream_login_required`), timeouts (`upstream_timeout`), other transport errors (`upstream_network_error`), and unexpected status or content (`upstream_unexpected_response`).
 
 Cache `hits` count retained results, `shared` counts requests that joined a fetch in progress, and `loads` counts new cache loads. The endpoint is reachable wherever Gramless is exposed. It returns aggregate counts without IPs, usernames, or URLs. Counters reset on restart.
 
@@ -33,6 +37,12 @@ Cache `hits` count retained results, `shared` counts requests that joined a fetc
 
 `internal/instagram.Provider` defines `GetProfile` and `GetPost`. The default provider reads structured data in Instagram’s public pages. Providers can optionally implement `ProfilePostsProvider` for older batches. Change the provider in `cmd/server/main.go`.
 
-Instagram can rate-limit anonymous requests or change what it makes available to logged-out visitors. Run `go test ./...` to verify behavior with local fixtures.
+Instagram can rate-limit anonymous requests or change what it makes available to logged-out visitors. Run `go test ./...` to verify behavior with local fixtures. The separate Instagram live check runs weekly and can be dispatched manually in GitHub Actions. Run it from an instance's network to check how Instagram responds to that connection.
+
+```sh
+GRAMLESS_LIVE_PROFILE=nasa go test -count=1 -v ./internal/instagram -run '^TestLiveInstagram$'
+```
+
+The check fetches the profile and probes one preview image and one post when available. Set `GRAMLESS_LIVE_POST` to select a specific public shortcode. GitHub Actions reads the same optional variable from repository variables.
 
 The self-hosting setup was inspired by [Pinless](https://github.com/bunk-im/pinless).

@@ -3,6 +3,7 @@ package proxy
 
 import (
 	"io"
+	"math"
 	"mime"
 	"net/http"
 	"net/url"
@@ -17,13 +18,15 @@ import (
 
 var (
 	dnsLabel         = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
-	byteRange        = regexp.MustCompile(`^bytes=(?:[0-9]{1,20}-[0-9]{0,20}|-[0-9]{1,20})$`)
+	byteRange        = regexp.MustCompile(`^bytes=([0-9]{1,19})-([0-9]{0,19})$|^bytes=-([0-9]{1,19})$`)
 	partialRange     = regexp.MustCompile(`^bytes ([0-9]{1,19})-([0-9]{1,19})/([0-9]{1,19}|\*)$`)
 	unsatisfiedRange = regexp.MustCompile(`^bytes \*/[0-9]{1,19}$`)
 )
 
 type Handler struct {
 	client              *http.Client
+	streams             chan struct{}
+	maxTransferBytes    int64
 	previews            *previewCache
 	requests            atomic.Uint64
 	upstreamRequests    atomic.Uint64
@@ -47,17 +50,46 @@ func (h *Handler) Stats() Stats {
 	}
 }
 
+const (
+	DefaultConcurrentStreams = 16
+	DefaultMaxTransferBytes  = 64 << 20
+)
+
+// Limits applies per instance and per upstream GET response, respectively.
+type Limits struct {
+	ConcurrentStreams int
+	MaxTransferBytes  int64
+}
+
 func New() *Handler {
+	return NewWithLimits(Limits{})
+}
+
+// NewWithLimits creates a proxy. Nonpositive fields use the defaults.
+func NewWithLimits(limits Limits) *Handler {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
 	transport.DialContext = dialPublic
 	transport.DisableCompression = true
 	transport.ResponseHeaderTimeout = 10 * time.Second
-	return newHandler(transport)
+	return newHandlerWithLimits(transport, limits)
 }
 
 func newHandler(transport http.RoundTripper) *Handler {
-	h := &Handler{previews: newPreviewCache()}
+	return newHandlerWithLimits(transport, Limits{})
+}
+
+func newHandlerWithLimits(transport http.RoundTripper, limits Limits) *Handler {
+	if limits.ConcurrentStreams <= 0 {
+		limits.ConcurrentStreams = DefaultConcurrentStreams
+	}
+	if limits.MaxTransferBytes <= 0 {
+		limits.MaxTransferBytes = DefaultMaxTransferBytes
+	}
+	h := &Handler{
+		previews: newPreviewCache(), streams: make(chan struct{}, limits.ConcurrentStreams),
+		maxTransferBytes: limits.MaxTransferBytes,
+	}
 	h.client = &http.Client{
 		Transport: countedTransport{transport: transport, handler: h},
 		Timeout:   90 * time.Second,
@@ -82,6 +114,13 @@ func (t countedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := t.transport.RoundTrip(req)
 	if resp != nil && resp.StatusCode == http.StatusTooManyRequests {
 		t.handler.upstreamRateLimited.Add(1)
+	}
+	if err == nil && resp != nil && resp.Body != nil && resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		// net/http can read redirect bodies while following a Location.
+		resp.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.LimitReader(resp.Body, t.handler.maxTransferBytes), resp.Body}
 	}
 	return resp, err
 }
@@ -154,13 +193,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Header.Set("User-Agent", "Gramless/1.0")
 	req.Header.Set("Accept-Encoding", "identity")
-	if r.Method == http.MethodGet && r.Header.Get("Range") != "" {
-		if ranges := r.Header.Values("Range"); len(ranges) == 1 && byteRange.MatchString(ranges[0]) {
-			req.Header.Set("Range", ranges[0])
-		} else {
+	if ranges := r.Header.Values("Range"); r.Method == http.MethodGet && len(ranges) > 0 {
+		if len(ranges) != 1 {
 			http.Error(w, "Invalid byte range.", http.StatusBadRequest)
 			return
 		}
+		value := boundedRange(ranges[0], h.maxTransferBytes)
+		if value == "" {
+			http.Error(w, "Invalid byte range.", http.StatusBadRequest)
+			return
+		}
+		req.Header.Set("Range", value)
 	}
 
 	if r.Method == http.MethodGet && len(r.Header.Values("Range")) == 0 && query.Get("preview") == "1" {
@@ -177,6 +220,9 @@ type mediaFailure struct {
 }
 
 func (f mediaFailure) serve(w http.ResponseWriter) {
+	if f.status == http.StatusServiceUnavailable {
+		w.Header().Set("Retry-After", "2")
+	}
 	if f.contentRange != "" {
 		w.Header().Set("Content-Range", f.contentRange)
 	}
@@ -190,29 +236,51 @@ func (h *Handler) serveMedia(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	defer resp.Body.Close()
-	streamMedia(w, req, resp)
+	h.streamMedia(w, req, resp)
+}
+
+type mediaBody struct {
+	io.ReadCloser
+	release func()
+}
+
+func (b mediaBody) Close() error {
+	defer b.release()
+	return b.ReadCloser.Close()
 }
 
 func (h *Handler) fetchMedia(req *http.Request) (*http.Response, mediaFailure) {
+	select {
+	case h.streams <- struct{}{}:
+	default:
+		return nil, mediaFailure{status: http.StatusServiceUnavailable, message: "Gramless is busy. Try again shortly."}
+	}
+	release := func() { <-h.streams }
 	resp, err := h.client.Do(req)
 	if err != nil {
+		release()
 		return nil, mediaFailure{status: http.StatusBadGateway, message: "Media unavailable."}
 	}
-	if failure := validateMedia(req, resp); failure.status != 0 {
+	resp.Body = mediaBody{ReadCloser: resp.Body, release: release}
+	if failure := h.validateMedia(req, resp); failure.status != 0 {
 		resp.Body.Close()
 		return nil, failure
 	}
 	return resp, mediaFailure{}
 }
 
-func validateMedia(req *http.Request, resp *http.Response) mediaFailure {
+func (h *Handler) validateMedia(req *http.Request, resp *http.Response) mediaFailure {
 	contentRange := resp.Header.Get("Content-Range")
+	size := resp.ContentLength
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusPartialContent:
-		if req.Header.Get("Range") == "" || !validPartialRange(contentRange) {
+		span, ok := partialRangeSize(contentRange, req.Header.Get("Range"))
+		if !ok || (size >= 0 && size != span) {
 			return mediaFailure{status: http.StatusBadGateway, message: "Invalid upstream byte range."}
 		}
+		size = span
+		resp.ContentLength = span
 	case http.StatusRequestedRangeNotSatisfiable:
 		if !unsatisfiedRange.MatchString(contentRange) {
 			contentRange = ""
@@ -222,6 +290,9 @@ func validateMedia(req *http.Request, resp *http.Response) mediaFailure {
 		return mediaFailure{status: resp.StatusCode, message: "Media unavailable."}
 	default:
 		return mediaFailure{status: http.StatusBadGateway, message: "Media unavailable."}
+	}
+	if req.Method == http.MethodGet && size > h.maxTransferBytes {
+		return mediaFailure{status: http.StatusBadGateway, message: "Media exceeds this instance's transfer limit."}
 	}
 	contentType := resp.Header.Get("Content-Type")
 	encoding := resp.Header.Get("Content-Encoding")
@@ -235,7 +306,7 @@ func validateMedia(req *http.Request, resp *http.Response) mediaFailure {
 	return mediaFailure{}
 }
 
-func streamMedia(w http.ResponseWriter, req *http.Request, resp *http.Response) {
+func (h *Handler) streamMedia(w http.ResponseWriter, req *http.Request, resp *http.Response) {
 	if resp.StatusCode == http.StatusPartialContent {
 		copyHeader(w.Header(), resp.Header, "Content-Range")
 	}
@@ -244,29 +315,82 @@ func streamMedia(w http.ResponseWriter, req *http.Request, resp *http.Response) 
 		copyHeader(w.Header(), resp.Header, name)
 	}
 	w.WriteHeader(resp.StatusCode)
-	if req.Method == http.MethodGet {
-		if _, err := io.Copy(w, resp.Body); err != nil {
-			// Abort a partial stream so an incomplete body is never marked complete.
+	if req.Method != http.MethodGet {
+		return
+	}
+
+	limit := h.maxTransferBytes
+	if resp.ContentLength >= 0 {
+		limit = min(limit, resp.ContentLength)
+	}
+	body := &io.LimitedReader{R: resp.Body, N: limit}
+	written, err := io.Copy(w, body)
+	if err != nil || (resp.ContentLength >= 0 && written != resp.ContentLength) {
+		panic(http.ErrAbortHandler)
+	}
+	if body.N == 0 {
+		// Read at most one extra byte to distinguish exact-size and oversized bodies.
+		if _, err := io.CopyN(io.Discard, resp.Body, 1); err != io.EOF {
 			panic(http.ErrAbortHandler)
 		}
 	}
 }
 
-func validPartialRange(value string) bool {
-	parts := partialRange.FindStringSubmatch(value)
+func boundedRange(value string, limit int64) string {
+	parts := byteRange.FindStringSubmatch(value)
 	if parts == nil {
-		return false
+		return ""
+	}
+	if parts[3] != "" {
+		suffix, err := strconv.ParseInt(parts[3], 10, 64)
+		if err != nil || suffix == 0 {
+			return ""
+		}
+		return "bytes=-" + strconv.FormatInt(min(suffix, limit), 10)
+	}
+	start, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil {
+		return ""
+	}
+	end := start + min(limit-1, math.MaxInt64-start)
+	if parts[2] != "" {
+		requestedEnd, err := strconv.ParseInt(parts[2], 10, 64)
+		if err != nil || requestedEnd < start {
+			return ""
+		}
+		end = min(end, requestedEnd)
+	}
+	return "bytes=" + strconv.FormatInt(start, 10) + "-" + strconv.FormatInt(end, 10)
+}
+
+func partialRangeSize(value, requested string) (int64, bool) {
+	parts := partialRange.FindStringSubmatch(value)
+	bounds := byteRange.FindStringSubmatch(requested)
+	if parts == nil || bounds == nil {
+		return 0, false
 	}
 	start, startErr := strconv.ParseInt(parts[1], 10, 64)
 	end, endErr := strconv.ParseInt(parts[2], 10, 64)
-	if startErr != nil || endErr != nil || start > end {
-		return false
+	if startErr != nil || endErr != nil || start > end || end-start == math.MaxInt64 {
+		return 0, false
 	}
-	if parts[3] == "*" {
-		return true
+	var length int64
+	if parts[3] != "*" {
+		var err error
+		length, err = strconv.ParseInt(parts[3], 10, 64)
+		if err != nil || end >= length {
+			return 0, false
+		}
 	}
-	length, err := strconv.ParseInt(parts[3], 10, 64)
-	return err == nil && end < length
+	span := end - start + 1
+	// The request header was normalized to numeric bounds by boundedRange.
+	if bounds[3] != "" {
+		suffix, _ := strconv.ParseInt(bounds[3], 10, 64)
+		return span, span <= suffix && start >= length-suffix
+	}
+	first, _ := strconv.ParseInt(bounds[1], 10, 64)
+	last, _ := strconv.ParseInt(bounds[2], 10, 64)
+	return span, start >= first && end <= last
 }
 
 func copyHeader(dst, src http.Header, name string) {

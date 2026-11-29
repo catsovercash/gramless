@@ -258,7 +258,8 @@ func olderPostsLink(t *testing.T, w *httptest.ResponseRecorder) string {
 func TestSearchRedirectsToLocalRoutes(t *testing.T) {
 	h := New(&fixtureProvider{}, http.NotFoundHandler(), time.Minute)
 	for input, want := range map[string]string{
-		"sample": "/sample", "@Sample": "/sample", "AbCdEf12345": "/p/AbCdEf12345",
+		"sample": "/sample", "@Sample": "/sample", "AbCdEf12345": "/abcdef12345", "abcdefghijk": "/abcdefghijk",
+		"p/AbCdEf12345": "/p/AbCdEf12345",
 		"p/abcdefghijk": "/p/abcdefghijk",
 		"https://www.instagram.com/sample/reel/AbCdEf12345/?igsh=tracker": "/p/AbCdEf12345",
 	} {
@@ -341,6 +342,15 @@ func TestUpstreamErrorsRenderStatusPages(t *testing.T) {
 		if w.Code != status || !strings.Contains(w.Body.String(), `<h1 id="error-title">`) {
 			t.Errorf("provider error %s = %d %s", err, w.Code, w.Body)
 		}
+	}
+}
+
+func TestLoginRedirectExplainsInstanceSpecificFailure(t *testing.T) {
+	h := New(&fixtureProvider{err: instagram.ErrLoginRequired}, http.NotFoundHandler(), time.Minute)
+	w := testRequest(h, "/sample")
+	if w.Code != http.StatusBadGateway ||
+		!strings.Contains(w.Body.String(), "Instagram requested sign-in from this Gramless instance.") {
+		t.Fatalf("login redirect: status %d, body %s", w.Code, w.Body)
 	}
 }
 

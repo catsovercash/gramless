@@ -314,3 +314,50 @@ func TestProfileErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestUpstreamFailureDiagnostics(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		target string
+		err    error
+		metric string
+		want   error
+	}{
+		{name: "login redirect", status: 302, target: "/accounts/login/?next=%2Ffixture%2F", metric: "upstream_login_required", want: ErrLoginRequired},
+		{name: "malformed redirect", status: 302, target: "/%ZZ", metric: "upstream_unexpected_response", want: ErrUnexpectedResponse},
+		{name: "unrelated redirect", status: 302, target: "https://example.test/accounts/login/", metric: "upstream_unexpected_response", want: ErrUnexpectedResponse},
+		{name: "timeout", err: context.DeadlineExceeded, metric: "upstream_timeout", want: ErrUpstreamTimeout},
+		{name: "connection error", err: io.ErrUnexpectedEOF, metric: "upstream_network_error", want: ErrUpstreamNetwork},
+		{name: "unexpected status", status: 503, metric: "upstream_unexpected_response", want: ErrUnexpectedResponse},
+		{name: "unexpected content", status: 200, metric: "upstream_unexpected_response", want: ErrUnexpectedResponse},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := NewHTTPProvider(&http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+				if tc.err != nil {
+					return nil, tc.err
+				}
+				header := make(http.Header)
+				if tc.target != "" {
+					header.Set("Location", tc.target)
+				}
+				return &http.Response{StatusCode: tc.status, Header: header, Body: io.NopCloser(strings.NewReader("<html>fixture</html>")), Request: r}, nil
+			})}, "")
+			_, err := provider.GetProfile(context.Background(), "fixture")
+			if !errors.Is(err, tc.want) || !errors.Is(err, ErrUpstream) {
+				t.Errorf("expected %v, got %v", tc.want, err)
+			}
+			encoded, err := json.Marshal(provider.Stats())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var counts map[string]uint64
+			if err := json.Unmarshal(encoded, &counts); err != nil {
+				t.Fatal(err)
+			}
+			if counts[tc.metric] != 1 || counts["upstream_requests"] != 1 {
+				t.Errorf("expected one %s and one upstream request, got %s", tc.metric, encoded)
+			}
+		})
+	}
+}

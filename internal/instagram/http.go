@@ -3,8 +3,11 @@ package instagram
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -20,21 +23,61 @@ const (
 
 // HTTPProvider reads the data that Instagram embeds in its public web pages.
 type HTTPProvider struct {
-	client    http.Client
-	userAgent string
-	bootstrap *cache.Cache[anonymousTokens]
-	throttle  *requestThrottle
-	requests  atomic.Uint64
-	limited   atomic.Uint64
+	client     http.Client
+	userAgent  string
+	bootstrap  *cache.Cache[anonymousTokens]
+	throttle   *requestThrottle
+	requests   atomic.Uint64
+	limited    atomic.Uint64
+	login      atomic.Uint64
+	timeouts   atomic.Uint64
+	network    atomic.Uint64
+	unexpected atomic.Uint64
 }
 
 type FetchStats struct {
-	UpstreamRequests    uint64 `json:"upstream_requests"`
-	UpstreamRateLimited uint64 `json:"upstream_429"`
+	UpstreamRequests           uint64 `json:"upstream_requests"`
+	UpstreamRateLimited        uint64 `json:"upstream_429"`
+	UpstreamLoginRequired      uint64 `json:"upstream_login_required"`
+	UpstreamTimeout            uint64 `json:"upstream_timeout"`
+	UpstreamNetworkError       uint64 `json:"upstream_network_error"`
+	UpstreamUnexpectedResponse uint64 `json:"upstream_unexpected_response"`
 }
 
 func (h *HTTPProvider) Stats() FetchStats {
-	return FetchStats{UpstreamRequests: h.requests.Load(), UpstreamRateLimited: h.limited.Load()}
+	return FetchStats{
+		UpstreamRequests: h.requests.Load(), UpstreamRateLimited: h.limited.Load(),
+		UpstreamLoginRequired: h.login.Load(), UpstreamTimeout: h.timeouts.Load(),
+		UpstreamNetworkError: h.network.Load(), UpstreamUnexpectedResponse: h.unexpected.Load(),
+	}
+}
+
+func (h *HTTPProvider) upstreamFailure(reason error) error {
+	switch reason {
+	case ErrLoginRequired:
+		h.login.Add(1)
+	case ErrUpstreamTimeout:
+		h.timeouts.Add(1)
+	case ErrUpstreamNetwork:
+		h.network.Add(1)
+	case ErrUnexpectedResponse:
+		h.unexpected.Add(1)
+	}
+	return reason
+}
+
+func (h *HTTPProvider) requestFailure(ctx context.Context, err error) error {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return ctx.Err()
+	}
+	if errors.Is(err, ErrUnexpectedResponse) {
+		return h.upstreamFailure(ErrUnexpectedResponse)
+	}
+	var timeout net.Error
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &timeout) && timeout.Timeout()) {
+		return h.upstreamFailure(ErrUpstreamTimeout)
+	}
+	return h.upstreamFailure(ErrUpstreamNetwork)
 }
 
 type observedTransport struct {
@@ -45,8 +88,19 @@ type observedTransport struct {
 func (t observedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	t.provider.requests.Add(1)
 	resp, err := t.transport.RoundTrip(req)
-	if resp != nil && resp.StatusCode == http.StatusTooManyRequests {
-		t.provider.limited.Add(1)
+	if err == nil && resp != nil {
+		if resp.StatusCode == http.StatusTooManyRequests {
+			t.provider.limited.Add(1)
+		}
+		if isRedirect(resp.StatusCode) {
+			// net/http parses Location before calling CheckRedirect.
+			if _, err := req.URL.Parse(resp.Header.Get("Location")); err != nil {
+				if resp.Body != nil {
+					resp.Body.Close()
+				}
+				return nil, ErrUnexpectedResponse
+			}
+		}
 	}
 	return resp, err
 }
@@ -130,16 +184,16 @@ func (h *HTTPProvider) GetProfile(ctx context.Context, username string) (Profile
 	var data profileData
 	merged, err := json.Marshal(fields)
 	if err != nil || json.Unmarshal(merged, &data) != nil {
-		return Profile{}, ErrUpstream
+		return Profile{}, h.upstreamFailure(ErrUnexpectedResponse)
 	}
 	if data.Username == "" {
 		if missing {
 			return Profile{}, ErrNotFound
 		}
-		return Profile{}, ErrUpstream
+		return Profile{}, h.upstreamFailure(ErrUnexpectedResponse)
 	}
 	if count := data.count(); data.Timeline == nil && count != nil && *count > 0 {
-		return Profile{}, ErrUpstream
+		return Profile{}, h.upstreamFailure(ErrUnexpectedResponse)
 	}
 	profile := data.profile()
 	if profile.NextCursor != "" {
@@ -178,7 +232,7 @@ func (h *HTTPProvider) GetPost(ctx context.Context, shortcode string) (Post, err
 	if gated {
 		return Post{}, ErrPrivate
 	}
-	return Post{}, ErrUpstream
+	return Post{}, h.upstreamFailure(ErrUnexpectedResponse)
 }
 
 func (h *HTTPProvider) fetchPage(ctx context.Context, path string) ([]byte, http.Header, error) {
@@ -204,7 +258,7 @@ func (h *HTTPProvider) fetch(req *http.Request) ([]byte, http.Header, error) {
 	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
 	resp, err := h.client.Do(req)
 	if err != nil {
-		return nil, nil, ErrUpstream
+		return nil, nil, h.requestFailure(req.Context(), err)
 	}
 	defer resp.Body.Close()
 	switch resp.StatusCode {
@@ -214,11 +268,47 @@ func (h *HTTPProvider) fetch(req *http.Request) ([]byte, http.Header, error) {
 	case http.StatusTooManyRequests:
 		return nil, nil, h.throttle.pause(resp.Header.Get("Retry-After"))
 	default:
-		return nil, nil, ErrUpstream
+		if isRedirect(resp.StatusCode) && loginRedirect(req, resp) {
+			return nil, nil, h.upstreamFailure(ErrLoginRequired)
+		}
+		return nil, nil, h.upstreamFailure(ErrUnexpectedResponse)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxPageBytes+1))
-	if err != nil || len(body) > maxPageBytes {
-		return nil, nil, ErrUpstream
+	if err != nil {
+		return nil, nil, h.requestFailure(req.Context(), err)
+	}
+	if len(body) > maxPageBytes {
+		return nil, nil, h.upstreamFailure(ErrUnexpectedResponse)
 	}
 	return body, resp.Header, nil
+}
+
+func isRedirect(status int) bool {
+	switch status {
+	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther,
+		http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+		return true
+	default:
+		return false
+	}
+}
+
+func loginRedirect(req *http.Request, resp *http.Response) bool {
+	location, err := url.Parse(resp.Header.Get("Location"))
+	if err != nil {
+		return false
+	}
+	if resp.Request != nil {
+		req = resp.Request
+	}
+	target := req.URL.ResolveReference(location)
+	if target.Scheme != "https" || target.User != nil || strings.TrimSuffix(target.Path, "/") != "/accounts/login" {
+		return false
+	}
+	switch strings.ToLower(target.Host) {
+	case "www.instagram.com", "instagram.com", "m.instagram.com":
+		return true
+	default:
+		return false
+	}
 }
