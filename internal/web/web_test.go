@@ -284,10 +284,10 @@ func TestRendersLocalMediaAndCachesProfiles(t *testing.T) {
 	provider := &fixtureProvider{}
 	h := New(provider, proxy.New(), testCachePolicy)
 	for path, fragments := range map[string][]string{
-		"/sample":        {`href="/p/AbCdEf12345"`, `/proxy?ref=`, `&lt;script&gt;x&lt;/script&gt;`},
+		"/sample":        {`href="/p/AbCdEf12345"`, `/proxy?ref=`, `&lt;script&gt;x&lt;/script&gt;`, `<link rel="icon" type="image/svg+xml" href="/static/gramless.svg?v=`, `<a href="/">gramless</a>`},
 		"/SAMPLE":        {`@sample`, `/proxy?ref=`},
-		"/p/AbCdEf12345": {`<video controls`, `/proxy?ref=`, `datetime="2023-11-14T22:13:20Z"`, "Hello"},
-		"/":              {`<input`, `href="/static/style.css?v=`},
+		"/p/AbCdEf12345": {`<video controls`, `/proxy?ref=`, `datetime="2023-11-14T22:13:20Z"`, "nov 14, 2023 · 22:13 utc", "Hello"},
+		"/":              {`<title>gramless</title>`, `<link rel="icon" type="image/svg+xml" href="/static/gramless.svg?v=`, `<h1 id="home-title"><img class="home-logo" src="/static/gramless.svg?v=`, `alt="gramless"`, `<input`, `href="/static/style.css?v=`},
 	} {
 		w := testRequest(h, path)
 		if w.Code != 200 || strings.Contains(w.Body.String(), "<script") ||
@@ -311,11 +311,11 @@ func TestPostCarouselArrowsTargetHiddenMarkers(t *testing.T) {
 	w := testRequest(h, "/p/AbCdEf12345")
 	body := w.Body.String()
 	for _, fragment := range []string{
-		`aria-label="Media carousel"`, `<span class="slide-target" id="slide-1" hidden></span>`,
+		`aria-label="media carousel"`, `<span class="slide-target" id="slide-1" hidden></span>`,
 		`<span class="slide-target" id="slide-2" hidden></span>`,
-		`href="#slide-2" aria-label="Next slide"`, `href="#slide-1" aria-label="Previous slide"`,
+		`href="#slide-2" aria-label="next slide"`, `href="#slide-1" aria-label="previous slide"`,
 		"1 / 2", "2 / 2", `<video controls playsinline preload="none"`,
-		`aria-label="Download photo from slide 1"`, `aria-label="Download video from slide 2"`,
+		`aria-label="download photo from slide 1"`, `aria-label="download video from slide 2"`,
 	} {
 		if w.Code != 200 || !strings.Contains(body, fragment) {
 			t.Errorf("carousel response %d is missing %q", w.Code, fragment)
@@ -337,8 +337,8 @@ func TestSingleMediaPostHasNoCarouselControls(t *testing.T) {
 	w := testRequest(h, "/p/AbCdEf12345")
 	body := w.Body.String()
 	if w.Code != 200 || !strings.Contains(body, `<video controls playsinline preload="metadata"`) ||
-		strings.Contains(body, `aria-label="Media carousel"`) || strings.Contains(body, "Next slide") ||
-		strings.Count(body, ">Download video</a>") != 1 {
+		strings.Contains(body, `aria-label="media carousel"`) || strings.Contains(body, "next slide") ||
+		strings.Count(body, ">download video</a>") != 1 {
 		t.Fatalf("single media post: status %d, body %s", w.Code, body)
 	}
 }
@@ -358,7 +358,7 @@ func TestLoginRedirectExplainsInstanceSpecificFailure(t *testing.T) {
 	h := New(&fixtureProvider{err: instagram.ErrLoginRequired}, proxy.New(), testCachePolicy)
 	w := testRequest(h, "/sample")
 	if w.Code != http.StatusBadGateway ||
-		!strings.Contains(w.Body.String(), "Instagram requested sign-in from this Gramless instance.") {
+		!strings.Contains(w.Body.String(), "instagram requested sign-in from this gramless instance.") {
 		t.Fatalf("login redirect: status %d, body %s", w.Code, w.Body)
 	}
 }
@@ -369,6 +369,15 @@ func TestEmbeddedStylesAndProxyRoutes(t *testing.T) {
 	if w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/css") ||
 		!strings.Contains(w.Body.String(), "#0e0e0e") {
 		t.Fatalf("embedded stylesheet: status %d, headers %v", w.Code, w.Header())
+	}
+	icon := testRequest(h, "/static/gramless.svg")
+	if icon.Code != 200 || icon.Header().Get("Content-Type") != "image/svg+xml" ||
+		!strings.Contains(icon.Body.String(), "<svg") || !strings.Contains(icon.Body.String(), `<title id="title">gramless</title>`) {
+		t.Fatalf("embedded icon: status %d, headers %v", icon.Code, icon.Header())
+	}
+	home := testRequest(h, "/")
+	if strings.Contains(home.Body.String(), `<h1 id="home-title">Gramless</h1>`) || strings.Contains(home.Body.String(), `<h1 id="home-title">gramless</h1>`) {
+		t.Fatalf("homepage should show the icon instead of a text title: %s", home.Body)
 	}
 	if w := testRequest(h, "/proxy?url=https%3A%2F%2Fexample.test%2Fphoto.jpg"); w.Code != 400 {
 		t.Fatalf("media proxy rejected upstream with status %d, want 400", w.Code)
@@ -403,7 +412,7 @@ func TestOlderPostsLinkLoadsAndCachesOnePage(t *testing.T) {
 	h := New(provider, proxy.New(), testCachePolicy)
 
 	first := testRequest(h, "/sample")
-	if first.Code != 200 || provider.pageCalls != 0 || !strings.Contains(first.Body.String(), ">Next page</a>") {
+	if first.Code != 200 || provider.pageCalls != 0 || !strings.Contains(first.Body.String(), ">next page</a>") {
 		t.Fatalf("initial profile: status %d, paging calls %d, body %s", first.Code, provider.pageCalls, first.Body)
 	}
 	olderPath := olderPostsLink(t, first)
@@ -412,9 +421,9 @@ func TestOlderPostsLinkLoadsAndCachesOnePage(t *testing.T) {
 		older := testRequest(h, path)
 		body := older.Body.String()
 		if older.Code != 200 || !strings.Contains(body, `href="/p/OlderPost12"`) ||
-			!strings.Contains(body, ">Next page</a>") ||
+			!strings.Contains(body, ">next page</a>") ||
 			strings.Contains(body, `href="/sample#posts"`) ||
-			strings.Contains(body, "Newest posts") ||
+			strings.Contains(body, "newest posts") ||
 			strings.Contains(body, `href="/p/AbCdEf12345"`) || strings.Contains(body, "<script") {
 			t.Fatalf("older profile: status %d, body %s", older.Code, body)
 		}
@@ -437,7 +446,7 @@ func TestOlderPostsRateLimitPreservesProfile(t *testing.T) {
 	h := New(provider, proxy.New(), testCachePolicy)
 	olderPath := olderPostsLink(t, testRequest(h, "/sample"))
 	w := testRequest(h, olderPath)
-	if w.Code != 429 || !strings.Contains(w.Body.String(), "Instagram rate limit reached") ||
+	if w.Code != 429 || !strings.Contains(w.Body.String(), "instagram rate limit reached") ||
 		w.Header().Get("Retry-After") != wantHeader ||
 		!strings.Contains(w.Body.String(), "@sample") || strings.Contains(w.Body.String(), `rel="next"`) {
 		t.Fatalf("rate-limited page: status %d, body %s", w.Code, w.Body)
@@ -500,7 +509,7 @@ func TestProfileShowsBioWhenGridIsUnavailable(t *testing.T) {
 	h := New(&fixtureProvider{postsUnavailable: true}, proxy.New(), testCachePolicy)
 	w := testRequest(h, "/sample")
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "&lt;script&gt;x&lt;/script&gt;") ||
-		!strings.Contains(w.Body.String(), "Recent posts are temporarily unavailable.") {
+		!strings.Contains(w.Body.String(), "recent posts are temporarily unavailable.") {
 		t.Fatalf("partial profile: status %d, body %s", w.Code, w.Body)
 	}
 }
@@ -530,8 +539,8 @@ func TestPublicHighlightRendersThroughMediaProxy(t *testing.T) {
 	w := testRequest(h, "/stories/highlights/100123")
 	body := w.Body.String()
 	if w.Code != http.StatusOK || !strings.Contains(body, "<h1>Launch</h1>") ||
-		!strings.Contains(body, `aria-label="Media carousel"`) || !strings.Contains(body, `src="/proxy?ref=`) ||
-		strings.Contains(body, "Download video") || strings.Contains(body, "fbcdn.net") {
+		!strings.Contains(body, `aria-label="media carousel"`) || !strings.Contains(body, `src="/proxy?ref=`) ||
+		strings.Contains(body, "download video") || strings.Contains(body, "fbcdn.net") {
 		t.Fatalf("highlight response %d: %s", w.Code, body)
 	}
 }
@@ -557,22 +566,22 @@ func TestActiveStoryLinkAndUnavailableState(t *testing.T) {
 	p := &storiesFixture{timestamp: time.Now().Add(-time.Hour), storyErr: instagram.ErrStoryUnavailable}
 	h := New(p, proxy.New(), testCachePolicy)
 	profile := testRequest(h, "/sample")
-	if !strings.Contains(profile.Body.String(), `href="/stories/sample">View story</a>`) {
+	if !strings.Contains(profile.Body.String(), `href="/stories/sample">view story</a>`) {
 		t.Fatal("active story is missing its link")
 	}
 	if w := testRequest(h, "/stories/sample"); w.Code != http.StatusNotFound ||
-		!strings.Contains(w.Body.String(), "Instagram did not make this story available to logged-out visitors.") {
+		!strings.Contains(w.Body.String(), "instagram did not make this story available to logged-out visitors.") {
 		t.Fatalf("unavailable story returned %d: %s", w.Code, w.Body)
 	}
 	p.storyErr = nil
 	h = New(p, proxy.New(), testCachePolicy)
 	if w := testRequest(h, "/stories/sample"); w.Code != http.StatusOK ||
-		!strings.Contains(w.Body.String(), `src="/proxy?ref=`) || strings.Contains(w.Body.String(), "Download photo") {
+		!strings.Contains(w.Body.String(), `src="/proxy?ref=`) || strings.Contains(w.Body.String(), "download photo") {
 		t.Fatalf("active story returned %d: %s", w.Code, w.Body)
 	}
 	p.timestamp = time.Now().Add(-25 * time.Hour)
 	h = New(p, proxy.New(), testCachePolicy)
-	if w := testRequest(h, "/sample"); strings.Contains(w.Body.String(), "View story") {
+	if w := testRequest(h, "/sample"); strings.Contains(w.Body.String(), "view story") {
 		t.Fatal("profile advertises an expired story")
 	}
 }

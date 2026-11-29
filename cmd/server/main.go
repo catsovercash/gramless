@@ -85,6 +85,6 @@ func main() {
 		IdleTimeout:       time.Minute,
 		MaxHeaderBytes:    32 << 10,
 	}
-	log.Printf("Starting Gramless on http://localhost:%s", port)
+	log.Printf("starting gramless on http://localhost:%s", port)
 	log.Fatal(server.ListenAndServe())
 }

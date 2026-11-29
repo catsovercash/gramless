@@ -175,34 +175,34 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
-		http.Error(w, "Method not allowed.", http.StatusMethodNotAllowed)
+		http.Error(w, "method not allowed.", http.StatusMethodNotAllowed)
 		return
 	}
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil || len(query) != 1 || len(query["ref"]) != 1 {
-		http.Error(w, "A media reference is required.", http.StatusBadRequest)
+		http.Error(w, "a media reference is required.", http.StatusBadRequest)
 		return
 	}
 	ref := h.openReference(query.Get("ref"))
 	if ref.target == nil {
-		http.Error(w, "Media reference is invalid or expired. Reload the page.", http.StatusNotFound)
+		http.Error(w, "media reference is invalid or expired. reload the page.", http.StatusNotFound)
 		return
 	}
 	req, err := http.NewRequestWithContext(r.Context(), r.Method, ref.target.String(), nil)
 	if err != nil {
-		http.Error(w, "Invalid media URL.", http.StatusBadRequest)
+		http.Error(w, "invalid media url.", http.StatusBadRequest)
 		return
 	}
 	req.Header.Set("User-Agent", "Gramless/1.0")
 	req.Header.Set("Accept-Encoding", "identity")
 	if ranges := r.Header.Values("Range"); r.Method == http.MethodGet && len(ranges) > 0 {
 		if len(ranges) != 1 {
-			http.Error(w, "Invalid byte range.", http.StatusBadRequest)
+			http.Error(w, "invalid byte range.", http.StatusBadRequest)
 			return
 		}
 		value := boundedRange(ranges[0], h.maxTransferBytes)
 		if value == "" {
-			http.Error(w, "Invalid byte range.", http.StatusBadRequest)
+			http.Error(w, "invalid byte range.", http.StatusBadRequest)
 			return
 		}
 		req.Header.Set("Range", value)
@@ -260,13 +260,13 @@ func (h *Handler) fetchMedia(req *http.Request) (*http.Response, mediaFailure) {
 	case h.streams <- struct{}{}:
 	default:
 		h.streamLimitRejections.Add(1)
-		return nil, mediaFailure{status: http.StatusServiceUnavailable, message: "Gramless is busy. Try again shortly."}
+		return nil, mediaFailure{status: http.StatusServiceUnavailable, message: "gramless is busy. try again shortly."}
 	}
 	release := func() { <-h.streams }
 	resp, err := h.client.Do(req)
 	if err != nil {
 		release()
-		return nil, mediaFailure{status: http.StatusBadGateway, message: "Media unavailable."}
+		return nil, mediaFailure{status: http.StatusBadGateway, message: "media unavailable."}
 	}
 	resp.Body = mediaBody{ReadCloser: resp.Body, release: release}
 	if failure := h.validateMedia(req, resp); failure.status != 0 {
@@ -284,7 +284,7 @@ func (h *Handler) validateMedia(req *http.Request, resp *http.Response) mediaFai
 	case http.StatusPartialContent:
 		span, ok := partialRangeSize(contentRange, req.Header.Get("Range"))
 		if !ok || (size >= 0 && size != span) {
-			return mediaFailure{status: http.StatusBadGateway, message: "Invalid upstream byte range."}
+			return mediaFailure{status: http.StatusBadGateway, message: "invalid upstream byte range."}
 		}
 		size = span
 		resp.ContentLength = span
@@ -292,19 +292,19 @@ func (h *Handler) validateMedia(req *http.Request, resp *http.Response) mediaFai
 		if !unsatisfiedRange.MatchString(contentRange) {
 			contentRange = ""
 		}
-		return mediaFailure{status: resp.StatusCode, message: "Range unavailable.", contentRange: contentRange}
+		return mediaFailure{status: resp.StatusCode, message: "range unavailable.", contentRange: contentRange}
 	case http.StatusNotFound, http.StatusGone, http.StatusTooManyRequests:
-		return mediaFailure{status: resp.StatusCode, message: "Media unavailable."}
+		return mediaFailure{status: resp.StatusCode, message: "media unavailable."}
 	default:
-		return mediaFailure{status: http.StatusBadGateway, message: "Media unavailable."}
+		return mediaFailure{status: http.StatusBadGateway, message: "media unavailable."}
 	}
 	if req.Method == http.MethodGet && size > h.maxTransferBytes {
-		return mediaFailure{status: http.StatusBadGateway, message: "Media exceeds this instance's transfer limit."}
+		return mediaFailure{status: http.StatusBadGateway, message: "media exceeds this instance's transfer limit."}
 	}
 	contentType := resp.Header.Get("Content-Type")
 	encoding := resp.Header.Get("Content-Encoding")
 	if mediaExtension(contentType) == "" || (encoding != "" && !strings.EqualFold(encoding, "identity")) {
-		failure := mediaFailure{status: http.StatusBadGateway, message: "Unsupported media response."}
+		failure := mediaFailure{status: http.StatusBadGateway, message: "unsupported media response."}
 		if resp.StatusCode == http.StatusPartialContent {
 			failure.contentRange = contentRange
 		}

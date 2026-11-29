@@ -42,8 +42,9 @@ main.shell { padding-block: clamp(1.5rem, 5vw, 3rem); }
 
 .home { display: grid; min-height: 100vh; min-height: 100svh; align-items: center; }
 .home .shell { max-width: 35rem; }
-.lookup h1 { font-size: clamp(2.4rem, 8vw, 3.5rem); text-align: center; }
-.lookup form { margin-top: 1.5rem; }
+.lookup h1 { text-align: center; }
+.home-logo { display: block; width: clamp(6rem, 20vw, 8rem); height: auto; aspect-ratio: 1; margin-inline: auto; }
+.lookup form { margin-top: .5rem; }
 .lookup input { display: block; width: 100%; min-height: 2.75rem; padding: .55rem .7rem; font: inherit; border: 1px solid #424242; border-radius: .45rem; background: var(--surface); color: inherit; }
 .lookup input::placeholder { color: #929292; }
 @media (max-width: 360px) {
@@ -179,11 +180,11 @@ main.shell { padding-block: clamp(1.5rem, 5vw, 3rem); }
     inset-block-start: calc(50% - 1.875rem);
   }
   .carousel:not(:has(.slide-target:target))::scroll-button(left) {
-    content: "‹" / "Previous slide";
+    content: "‹" / "previous slide";
     inset-inline-start: .65rem;
   }
   .carousel:not(:has(.slide-target:target))::scroll-button(right) {
-    content: "›" / "Next slide";
+    content: "›" / "next slide";
     inset-inline-end: .65rem;
   }
   .carousel::scroll-button(*):hover { background: #262626; }

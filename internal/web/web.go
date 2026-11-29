@@ -27,10 +27,16 @@ var pageHTML string
 //go:embed static/style.css
 var styleCSS []byte
 
+//go:embed static/gramless.svg
+var iconSVG []byte
+
 //go:embed static/fonts/*.woff2
 var fontFiles embed.FS
 
-var styleURL = fmt.Sprintf("/static/style.css?v=%x", sha256.Sum256(styleCSS))
+var (
+	styleURL = fmt.Sprintf("/static/style.css?v=%x", sha256.Sum256(styleCSS))
+	iconURL  = fmt.Sprintf("/static/gramless.svg?v=%x", sha256.Sum256(iconSVG))
+)
 
 const missingTTL = 30 * time.Second
 
@@ -88,11 +94,13 @@ func New(provider instagram.Provider, media *proxy.Handler, policy CachePolicy) 
 	s := &site{
 		page: template.Must(template.New("page").Funcs(template.FuncMap{
 			"styleURL":    func() string { return styleURL },
+			"iconURL":     func() string { return iconURL },
 			"mediaURL":    media.ReferenceUntil,
 			"activeStory": func(timestamp time.Time) bool { return instagram.ActiveStory(timestamp, time.Now()) },
 			"previewURL":  func(raw string) string { return media.Reference(raw, true) },
 			"downloadURL": media.DownloadReference,
 			"count":       formatCount,
+			"formatTime":  formatTime,
 			"username":    instagram.ValidUsername,
 		}).Parse(pageHTML)),
 		provider:    provider,
@@ -121,6 +129,7 @@ func New(provider instagram.Provider, media *proxy.Handler, policy CachePolicy) 
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /static/style.css", serveStyle)
+	mux.HandleFunc("GET /static/gramless.svg", serveIcon)
 	mux.HandleFunc("GET /static/fonts/{font}", serveFont)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; media-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
@@ -143,7 +152,7 @@ func (s *site) home(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.render(w, http.StatusBadRequest, pageData{
-			Home: true, Query: query, Message: "Enter a username, p/SHORTCODE, or an Instagram link.",
+			Home: true, Query: query, Message: "enter a username, p/shortcode, or an instagram link.",
 		})
 		return
 	}
@@ -161,7 +170,7 @@ func (s *site) profile(w http.ResponseWriter, r *http.Request) {
 	if token := r.URL.Query().Get("after"); token != "" {
 		after = s.readCursor(username, token)
 		if after == "" {
-			s.render(w, http.StatusBadRequest, pageData{Title: "Invalid page", Message: "Open the profile and select Next page."})
+			s.render(w, http.StatusBadRequest, pageData{Title: "invalid page", Message: "open the profile and select next page."})
 			return
 		}
 		if r.Method == http.MethodHead {
@@ -219,7 +228,7 @@ func (s *site) post(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, err)
 		return
 	}
-	s.render(w, http.StatusOK, pageData{Title: "Post " + shortcode, Post: &view.post, Media: view.media})
+	s.render(w, http.StatusOK, pageData{Title: "post " + shortcode, Post: &view.post, Media: view.media})
 }
 
 func (s *site) loadPost(ctx context.Context, shortcode string) (postView, error) {
@@ -270,7 +279,7 @@ func (s *site) highlight(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return reelView{}, err
 		}
-		return newReelView(reel, "Highlight")
+		return newReelView(reel, "highlight")
 	})
 	if err != nil {
 		s.writeError(w, err)
@@ -299,7 +308,7 @@ func (s *site) story(w http.ResponseWriter, r *http.Request) {
 		if ttl <= 0 {
 			return reelView{}, 0, instagram.ErrStoryUnavailable
 		}
-		view, err := newReelView(reel, "Story")
+		view, err := newReelView(reel, "story")
 		return view, ttl, err
 	})
 	if err != nil {
@@ -354,11 +363,11 @@ func (s *site) writeError(w http.ResponseWriter, err error) {
 func (s *site) errorDetails(w http.ResponseWriter, err error) (status int, title, message string) {
 	switch {
 	case errors.Is(err, instagram.ErrStoryUnavailable):
-		return http.StatusNotFound, "Story unavailable", "Instagram did not make this story available to logged-out visitors."
+		return http.StatusNotFound, "story unavailable", "instagram did not make this story available to logged-out visitors."
 	case errors.Is(err, instagram.ErrNotFound):
-		return http.StatusNotFound, "Page not found", "This profile or post could not be found."
+		return http.StatusNotFound, "page not found", "this profile or post could not be found."
 	case errors.Is(err, instagram.ErrPrivate):
-		return http.StatusForbidden, "Private or restricted content", "This profile or post is unavailable to logged-out visitors."
+		return http.StatusForbidden, "private or restricted content", "this profile or post is unavailable to logged-out visitors."
 	case errors.Is(err, instagram.ErrRateLimited):
 		s.limited.Add(1)
 		var limited *instagram.RateLimitError
@@ -369,27 +378,27 @@ func (s *site) errorDetails(w http.ResponseWriter, err error) (status int, title
 			}
 			w.Header().Set("Retry-After", retryAt.Format(http.TimeFormat))
 		}
-		return http.StatusTooManyRequests, "Instagram rate limit reached", "Please try again later."
+		return http.StatusTooManyRequests, "instagram rate limit reached", "please try again later."
 	case errors.Is(err, instagram.ErrLoginRequired):
-		return http.StatusBadGateway, "Instagram requested sign-in", "Instagram requested sign-in from this Gramless instance."
+		return http.StatusBadGateway, "instagram requested sign-in", "instagram requested sign-in from this gramless instance."
 	case errors.Is(err, instagram.ErrUpstreamTimeout):
-		return http.StatusGatewayTimeout, "Instagram timed out", "Instagram took too long to respond. Try again later."
+		return http.StatusGatewayTimeout, "instagram timed out", "instagram took too long to respond. try again later."
 	case errors.Is(err, instagram.ErrUpstreamNetwork):
-		return http.StatusBadGateway, "Instagram connection failed", "Gramless could not complete its request to Instagram. Try again later."
+		return http.StatusBadGateway, "instagram connection failed", "gramless could not complete its request to instagram. try again later."
 	case errors.Is(err, instagram.ErrUnexpectedResponse):
-		return http.StatusBadGateway, "Unexpected Instagram response", "Gramless could not read Instagram's response. Try again later."
+		return http.StatusBadGateway, "unexpected instagram response", "gramless could not read instagram's response. try again later."
 	case errors.Is(err, instagram.ErrBusy):
 		w.Header().Set("Retry-After", "2")
-		return http.StatusServiceUnavailable, "Gramless is busy", "The instance is handling several lookups. Try again shortly."
+		return http.StatusServiceUnavailable, "gramless is busy", "the instance is handling several lookups. try again shortly."
 	default:
-		return http.StatusBadGateway, "Instagram unavailable", "Instagram did not return public content. Try again later."
+		return http.StatusBadGateway, "instagram unavailable", "instagram did not return public content. try again later."
 	}
 }
 
 func (s *site) render(w http.ResponseWriter, status int, data pageData) {
 	var output bytes.Buffer
 	if err := s.page.Execute(&output, data); err != nil {
-		http.Error(w, "Unable to render this page.", http.StatusInternalServerError)
+		http.Error(w, "unable to render this page.", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -401,6 +410,12 @@ func serveStyle(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/css; charset=utf-8")
 	w.Header().Set("Cache-Control", "public, max-age=3600")
 	http.ServeContent(w, r, "style.css", time.Time{}, bytes.NewReader(styleCSS))
+}
+
+func serveIcon(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "image/svg+xml")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	http.ServeContent(w, r, "gramless.svg", time.Time{}, bytes.NewReader(iconSVG))
 }
 
 func serveFont(w http.ResponseWriter, r *http.Request) {
@@ -428,4 +443,8 @@ func formatCount(value *int) string {
 		s = s[:i] + "," + s[i:]
 	}
 	return s
+}
+
+func formatTime(value time.Time) string {
+	return strings.ToLower(value.UTC().Format("Jan 2, 2006 · 15:04 UTC"))
 }

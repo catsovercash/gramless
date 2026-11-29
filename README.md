@@ -1,33 +1,37 @@
-# Gramless
+<p align="center">
+  <img src="docs/images/gramless.svg" width="96" height="96" alt="gramless">
+</p>
 
-A privacy-focused viewer for public Instagram profiles and posts. No account, tracking, JavaScript, or ads. Gramless proxies photos and videos so your browser only connects to the instance.
+# gramless
 
-| Profile preview | Carousel preview |
+a privacy-focused viewer for public instagram profiles and posts. no account, tracking, javascript, or ads. gramless proxies photos and videos so your browser only connects to the instance.
+
+| profile preview | carousel preview |
 | --- | --- |
-| <img src="docs/images/profile.png" width="320" alt="Illustrated profile preview with a three-column post grid"> | <img src="docs/images/post.png" width="320" alt="Illustrated post preview with a carousel arrow and slide counter"> |
+| <img src="docs/images/profile.png" width="320" alt="illustrated profile preview with a three-column post grid"> | <img src="docs/images/post.png" width="320" alt="illustrated post preview with a carousel arrow and slide counter"> |
 
-Enter a username or `@username` for a profile. For a post, enter `p/SHORTCODE` or paste its full Instagram link. You can download a photo or video from its post, including individual carousel items. Profiles show public Highlights and active Story links when Instagram supplies them. Some Stories are unavailable to logged-out visitors.
+enter a username or `@username` for a profile. for a post, enter `p/shortcode` or paste its full instagram link. you can download a photo or video from its post, including individual carousel items. profiles show public highlights and active story links when instagram supplies them. some stories are unavailable to logged-out visitors.
 
-## Run locally
+## run locally
 
-### From source
+### from source
 
-Requires Go 1.22 or newer.
+requires go 1.22 or newer.
 
 ```sh
 go run ./cmd/server
 ```
 
-For a standalone binary, run `go build -o gramless ./cmd/server`, then `./gramless`.
+for a standalone binary, run `go build -o gramless ./cmd/server`, then `./gramless`.
 
-### Docker
+### docker
 
 ```sh
 docker compose up -d --build
 ```
 
-Open [localhost:8080](http://localhost:8080).
+open [localhost:8080](http://localhost:8080).
 
-[Public instances](INSTANCES.md) · [Setup and configuration](docs/setup.md)
+[public instances](INSTANCES.md) · [setup and configuration](docs/setup.md)
 
-Licensed under the [MIT License](LICENSE).
+licensed under the [mit license](LICENSE).
