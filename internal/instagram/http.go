@@ -181,6 +181,10 @@ func (h *HTTPProvider) GetProfile(ctx context.Context, username string) (Profile
 			}
 		}
 	}
+	const timelineField = "polaris_ordered_timeline_connection"
+	timeline := fields[timelineField]
+	delete(fields, timelineField)
+
 	var data profileData
 	merged, err := json.Marshal(fields)
 	if err != nil || json.Unmarshal(merged, &data) != nil {
@@ -192,10 +196,14 @@ func (h *HTTPProvider) GetProfile(ctx context.Context, username string) (Profile
 		}
 		return Profile{}, h.upstreamFailure(ErrUnexpectedResponse)
 	}
-	if count := data.count(); data.Timeline == nil && count != nil && *count > 0 {
-		return Profile{}, h.upstreamFailure(ErrUnexpectedResponse)
+	gridUnavailable := len(timeline) > 0 && json.Unmarshal(timeline, &data.Timeline) != nil
+	if gridUnavailable {
+		data.Timeline = nil
 	}
 	profile := data.profile()
+	if count := profile.PostCount; gridUnavailable || (data.Timeline == nil && count != nil && *count > 0) {
+		profile.PostsUnavailable = true
+	}
 	if profile.NextCursor != "" {
 		profile.pagination.tokens = readAnonymousTokens(body, headers)
 	}

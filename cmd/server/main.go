@@ -25,6 +25,31 @@ func positiveIntEnv(name string, bits int) int64 {
 	return number
 }
 
+func durationEnv(name string, fallback, minimum time.Duration) time.Duration {
+	value := os.Getenv(name)
+	if value == "" {
+		return fallback
+	}
+	duration, err := time.ParseDuration(value)
+	if err != nil || duration < minimum {
+		log.Fatalf("%s must be a Go duration of at least %s", name, minimum)
+	}
+	return duration
+}
+
+func metadataCachePolicy() web.CachePolicy {
+	profile, grid, post := 4*time.Minute, 5*time.Minute, 8*time.Minute
+	if legacy := durationEnv("CACHE_TTL", 0, time.Nanosecond); legacy > 0 {
+		profile, grid, post = legacy, legacy, legacy
+	}
+	return web.CachePolicy{
+		ProfileTTL: durationEnv("CACHE_PROFILE_TTL", profile, time.Nanosecond),
+		GridTTL:    durationEnv("CACHE_GRID_TTL", grid, time.Nanosecond),
+		PostTTL:    durationEnv("CACHE_POST_TTL", post, time.Nanosecond),
+		StaleTTL:   durationEnv("CACHE_STALE_TTL", 2*time.Minute, 0),
+	}
+}
+
 func main() {
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -34,14 +59,7 @@ func main() {
 		log.Fatal("PORT must be a TCP port between 1 and 65535")
 	}
 
-	ttl := 7 * time.Minute
-	if value := os.Getenv("CACHE_TTL"); value != "" {
-		var err error
-		ttl, err = time.ParseDuration(value)
-		if err != nil || ttl <= 0 {
-			log.Fatal("CACHE_TTL must be a positive Go duration, such as 7m")
-		}
-	}
+	cachePolicy := metadataCachePolicy()
 
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
@@ -60,7 +78,7 @@ func main() {
 	})
 	server := &http.Server{
 		Addr:              ":" + port,
-		Handler:           web.New(provider, media, ttl),
+		Handler:           web.New(provider, media, cachePolicy),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      100 * time.Second,

@@ -13,9 +13,10 @@ const loadTimeout = 30 * time.Second
 var errIncompleteLoad = errors.New("cache load did not finish")
 
 type entry[T any] struct {
-	value   T
-	err     error
-	expires time.Time
+	value      T
+	err        error
+	freshUntil time.Time
+	expires    time.Time
 }
 
 type pendingLoad[T any] struct {
@@ -52,7 +53,7 @@ func New[T any](ttl time.Duration, capacity int) *Cache[T] {
 func (c *Cache[T]) Get(key string) (T, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if e, ok := c.get(key); ok && e.err == nil {
+	if e, ok := c.get(key); ok && c.now().Before(e.freshUntil) && e.err == nil {
 		c.stats.Hits++
 		return e.value, true
 	}
@@ -78,10 +79,10 @@ func (c *Cache[T]) Set(key string, value T) {
 func (c *Cache[T]) SetFor(key string, value T, ttl time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.set(key, value, nil, ttl)
+	c.set(key, value, nil, ttl, 0)
 }
 
-func (c *Cache[T]) set(key string, value T, err error, ttl time.Duration) {
+func (c *Cache[T]) set(key string, value T, err error, ttl, staleWindow time.Duration) {
 	if c.capacity <= 0 || ttl <= 0 {
 		return
 	}
@@ -95,7 +96,8 @@ func (c *Cache[T]) set(key string, value T, err error, ttl time.Duration) {
 		}
 		delete(c.entries, oldestKey)
 	}
-	c.entries[key] = entry[T]{value: value, err: err, expires: c.now().Add(ttl)}
+	freshUntil := c.now().Add(ttl)
+	c.entries[key] = entry[T]{value: value, err: err, freshUntil: freshUntil, expires: freshUntil.Add(staleWindow)}
 }
 
 // GetOrLoad shares one load per key until its deadline or until all callers leave.
@@ -111,8 +113,20 @@ func (c *Cache[T]) GetOrLoad(ctx context.Context, key string, load func(context.
 
 // GetOrLoadFor retains results, including errors, only when the loader returns a positive TTL.
 func (c *Cache[T]) GetOrLoadFor(ctx context.Context, key string, load func(context.Context) (T, time.Duration, error)) (T, error) {
+	return c.GetOrLoadStale(ctx, key, StalePolicy{}, load)
+}
+
+// StalePolicy lets a cached success survive an eligible refresh failure up to Window past its TTL.
+type StalePolicy struct {
+	Window     time.Duration
+	RetryDelay time.Duration
+	Allow      func(error) bool
+}
+
+// GetOrLoadStale reuses a prior success only when Allow accepts the refresh error.
+func (c *Cache[T]) GetOrLoadStale(ctx context.Context, key string, policy StalePolicy, load func(context.Context) (T, time.Duration, error)) (T, error) {
 	c.mu.Lock()
-	if e, ok := c.get(key); ok {
+	if e, ok := c.get(key); ok && c.now().Before(e.freshUntil) {
 		c.stats.Hits++
 		c.mu.Unlock()
 		return e.value, e.err
@@ -130,7 +144,7 @@ func (c *Cache[T]) GetOrLoadFor(ctx context.Context, key string, load func(conte
 		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), loadTimeout)
 		call = &pendingLoad[T]{done: make(chan struct{}), cancel: cancel, err: errIncompleteLoad}
 		c.pending[key] = call
-		go c.load(loadCtx, key, call, load)
+		go c.load(loadCtx, key, call, policy, load)
 	}
 	call.waiters++
 	c.mu.Unlock()
@@ -151,18 +165,40 @@ func (c *Cache[T]) GetOrLoadFor(ctx context.Context, key string, load func(conte
 	}
 }
 
-func (c *Cache[T]) load(ctx context.Context, key string, call *pendingLoad[T], load func(context.Context) (T, time.Duration, error)) {
+func (c *Cache[T]) load(ctx context.Context, key string, call *pendingLoad[T], policy StalePolicy, load func(context.Context) (T, time.Duration, error)) {
 	var ttl time.Duration
 	defer call.cancel()
 	defer func() {
 		// An interrupted loader leaves the initial error for its waiters.
 		_ = recover()
 		if err := ctx.Err(); err != nil {
-			call.err, ttl = err, 0
+			ttl = 0
+			// Preserve a refresh verdict, such as a private profile, when deciding whether to serve stale data.
+			if policy.Window <= 0 || call.err == nil || call.err == errIncompleteLoad {
+				call.err = err
+			}
 		}
+		allowStale := call.err != nil && policy.Window > 0 && policy.Allow != nil && policy.Allow(call.err)
 		c.mu.Lock()
 		if c.pending[key] == call {
-			c.set(key, call.value, call.err, ttl)
+			stale, exists := c.get(key)
+			switch {
+			case call.err == nil:
+				c.set(key, call.value, nil, ttl, max(policy.Window, 0))
+			case allowStale && exists && stale.err == nil:
+				retryAt := c.now().Add(policy.RetryDelay)
+				if retryAt.After(stale.expires) {
+					retryAt = stale.expires
+				}
+				stale.freshUntil = retryAt
+				c.entries[key] = stale
+				call.value, call.err = stale.value, nil
+			default:
+				if policy.Window > 0 {
+					delete(c.entries, key)
+				}
+				c.set(key, call.value, call.err, ttl, 0)
+			}
 			delete(c.pending, key)
 		}
 		close(call.done)

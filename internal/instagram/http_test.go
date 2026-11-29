@@ -361,3 +361,14 @@ func TestUpstreamFailureDiagnostics(t *testing.T) {
 		})
 	}
 }
+
+func TestProfileSurvivesUnavailableTimeline(t *testing.T) {
+	for _, shape := range []string{"", `,"polaris_ordered_timeline_connection":"changed schema"`} {
+		body := `<script type="application/json">{"data":{"xig_user_by_username":{"username":"sample","biography":"Still visible","media_count":2` +
+			shape + `}}}</script>`
+		profile, err := NewHTTPProvider(fixtureClient(t, "/sample/", 200, body), "").GetProfile(context.Background(), "sample")
+		if err != nil || profile.Bio != "Still visible" || len(profile.Posts) != 0 || !profile.PostsUnavailable {
+			t.Errorf("partial profile = %+v, error = %v", profile, err)
+		}
+	}
+}

@@ -59,6 +59,7 @@
       </li>
       {{end}}
     </ul>
+    {{else if and .PostsUnavailable (not $.OlderPage)}}<p class="muted">Recent posts are temporarily unavailable.</p>
     {{else if $.OlderPage}}<p class="muted">No more public posts are available.</p>
     {{else}}<p class="muted">No recent public posts are available.</p>{{end}}
     {{if $.NextPageURL}}

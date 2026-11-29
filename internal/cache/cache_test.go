@@ -147,3 +147,42 @@ func TestCacheRetainsExplicitErrorOnlyUntilItsTTL(t *testing.T) {
 		t.Fatalf("stats %+v, provider calls %d", stats, calls)
 	}
 }
+
+func TestStaleFallbackNeverExtendsExpiry(t *testing.T) {
+	c := New[string](time.Minute, 2)
+	now := time.Unix(100, 0)
+	c.now = func() time.Time { return now }
+	transient := errors.New("temporary failure")
+	policy := StalePolicy{Window: 20 * time.Second, RetryDelay: 5 * time.Second, Allow: func(err error) bool { return errors.Is(err, transient) }}
+	var loadErr error
+	calls := 0
+	load := func(context.Context) (string, time.Duration, error) {
+		calls++
+		if loadErr != nil {
+			return "", 0, loadErr
+		}
+		return "cached", time.Minute, nil
+	}
+	get := func() (string, error) { return c.GetOrLoadStale(context.Background(), "key", policy, load) }
+	if _, err := get(); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Minute)
+	loadErr = transient
+	for range 2 {
+		if value, err := get(); err != nil || value != "cached" {
+			t.Fatalf("stale lookup = %q, %v", value, err)
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("repeated lookup during backoff called loader %d times", calls)
+	}
+	now = now.Add(19 * time.Second)
+	if value, err := get(); err != nil || value != "cached" {
+		t.Fatalf("stale lookup near deadline = %q, %v", value, err)
+	}
+	now = now.Add(time.Second)
+	if _, err := get(); !errors.Is(err, transient) {
+		t.Fatalf("fallback extended its hard expiry, returned %v", err)
+	}
+}

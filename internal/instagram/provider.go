@@ -46,6 +46,7 @@ type Profile struct {
 	Username, DisplayName, Bio, AvatarURL    string
 	PostCount, FollowerCount, FollowingCount *int
 	Posts                                    []PostPreview
+	PostsUnavailable                         bool
 	NextCursor                               string
 	pagination                               profilePagination
 }

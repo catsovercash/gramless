@@ -32,15 +32,16 @@ var styleURL = fmt.Sprintf("/static/style.css?v=%x", sha256.Sum256(styleCSS))
 const missingTTL = 30 * time.Second
 
 type site struct {
-	page      *template.Template
-	provider  instagram.Provider
-	profiles  *cache.Cache[instagram.Profile]
-	older     *cache.Cache[instagram.PostPage]
-	posts     *cache.Cache[postView]
-	cursorKey [32]byte
-	ttl       time.Duration
-	requests  atomic.Uint64
-	limited   atomic.Uint64
+	page        *template.Template
+	provider    instagram.Provider
+	profiles    *cache.Cache[instagram.Profile]
+	older       *cache.Cache[instagram.PostPage]
+	posts       *cache.Cache[postView]
+	cursorKey   [32]byte
+	cachePolicy CachePolicy
+	stalePolicy cache.StalePolicy
+	requests    atomic.Uint64
+	limited     atomic.Uint64
 }
 
 type pageData struct {
@@ -64,7 +65,14 @@ type postView struct {
 	media []mediaView
 }
 
-func New(provider instagram.Provider, media *proxy.Handler, ttl time.Duration) http.Handler {
+type CachePolicy struct {
+	ProfileTTL time.Duration
+	GridTTL    time.Duration
+	PostTTL    time.Duration
+	StaleTTL   time.Duration
+}
+
+func New(provider instagram.Provider, media *proxy.Handler, policy CachePolicy) http.Handler {
 	s := &site{
 		page: template.Must(template.New("page").Funcs(template.FuncMap{
 			"styleURL":   func() string { return styleURL },
@@ -73,12 +81,15 @@ func New(provider instagram.Provider, media *proxy.Handler, ttl time.Duration) h
 			"count":      formatCount,
 			"username":   instagram.ValidUsername,
 		}).Parse(pageHTML)),
-		provider:  provider,
-		profiles:  cache.New[instagram.Profile](ttl, 512),
-		older:     cache.New[instagram.PostPage](ttl, 512),
-		posts:     cache.New[postView](ttl, 512),
-		cursorKey: newCursorKey(),
-		ttl:       ttl,
+		provider:    provider,
+		profiles:    cache.New[instagram.Profile](policy.ProfileTTL, 512),
+		older:       cache.New[instagram.PostPage](policy.GridTTL, 512),
+		posts:       cache.New[postView](policy.PostTTL, 512),
+		cursorKey:   newCursorKey(),
+		cachePolicy: policy,
+		stalePolicy: cache.StalePolicy{
+			Window: policy.StaleTTL, RetryDelay: 5 * time.Second, Allow: isTransientMetadataError,
+		},
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", s.home)
@@ -140,7 +151,7 @@ func (s *site) profile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	profile, err := getMetadata(r.Context(), s.profiles, username, s.ttl, func(ctx context.Context) (instagram.Profile, error) {
+	profile, err := getMetadata(r.Context(), s.profiles, username, s.cachePolicy.ProfileTTL, s.stalePolicy, func(ctx context.Context) (instagram.Profile, error) {
 		return s.provider.GetProfile(ctx, username)
 	})
 	if err != nil {
@@ -158,7 +169,7 @@ func (s *site) profile(w http.ResponseWriter, r *http.Request) {
 			status, data.ErrorTitle, data.Message = s.errorDetails(w, instagram.ErrNotFound)
 		} else {
 			key := username + ":" + after
-			batch, err := s.older.GetOrLoad(r.Context(), key, func(ctx context.Context) (instagram.PostPage, error) {
+			batch, err := getMetadata(r.Context(), s.older, key, s.cachePolicy.GridTTL, s.stalePolicy, func(ctx context.Context) (instagram.PostPage, error) {
 				return pager.GetProfilePosts(ctx, profile, after)
 			})
 			if err != nil {
@@ -182,7 +193,7 @@ func (s *site) post(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, instagram.ErrNotFound)
 		return
 	}
-	view, err := getMetadata(r.Context(), s.posts, shortcode, s.ttl, func(ctx context.Context) (postView, error) {
+	view, err := getMetadata(r.Context(), s.posts, shortcode, s.cachePolicy.PostTTL, s.stalePolicy, func(ctx context.Context) (postView, error) {
 		return s.loadPost(ctx, shortcode)
 	})
 	if err != nil {
@@ -218,8 +229,16 @@ func (s *site) loadPost(ctx context.Context, shortcode string) (postView, error)
 	return postView{post: post, media: media}, nil
 }
 
-func getMetadata[T any](ctx context.Context, store *cache.Cache[T], key string, ttl time.Duration, load func(context.Context) (T, error)) (T, error) {
-	return store.GetOrLoadFor(ctx, key, func(ctx context.Context) (T, time.Duration, error) {
+func isTransientMetadataError(err error) bool {
+	if errors.Is(err, instagram.ErrLoginRequired) || errors.Is(err, instagram.ErrPrivate) || errors.Is(err, instagram.ErrNotFound) {
+		return false
+	}
+	return errors.Is(err, instagram.ErrUpstream) || errors.Is(err, instagram.ErrRateLimited) ||
+		errors.Is(err, instagram.ErrBusy) || errors.Is(err, context.DeadlineExceeded)
+}
+
+func getMetadata[T any](ctx context.Context, store *cache.Cache[T], key string, ttl time.Duration, stale cache.StalePolicy, load func(context.Context) (T, error)) (T, error) {
+	return store.GetOrLoadStale(ctx, key, stale, func(ctx context.Context) (T, time.Duration, error) {
 		value, err := load(ctx)
 		switch {
 		case err == nil:

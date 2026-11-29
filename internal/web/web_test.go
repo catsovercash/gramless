@@ -24,6 +24,8 @@ type transportFunc func(*http.Request) (*http.Response, error)
 
 func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+var testCachePolicy = CachePolicy{ProfileTTL: time.Minute, GridTTL: time.Minute, PostTTL: time.Minute}
+
 func TestMetricsDistinguishesUpstreamLimitsFromCooldownResponses(t *testing.T) {
 	provider := instagram.NewHTTPProvider(&http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Path == "/limited/" {
@@ -37,7 +39,7 @@ func TestMetricsDistinguishesUpstreamLimitsFromCooldownResponses(t *testing.T) {
 		body := `<script type="application/json">{"data":{"xig_user_by_username":{"username":"sample"}}}</script>`
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}, "")
-	h := New(provider, proxy.New(), time.Minute)
+	h := New(provider, proxy.New(), testCachePolicy)
 	for _, request := range []struct {
 		path   string
 		status int
@@ -92,7 +94,7 @@ func TestBrieflyCachesConfirmedMisses(t *testing.T) {
 	} {
 		t.Run(c.err.Error(), func(t *testing.T) {
 			p := &fixtureProvider{err: c.err}
-			h := New(p, proxy.New(), time.Minute)
+			h := New(p, proxy.New(), testCachePolicy)
 			if w := testRequest(h, "/sample"); w.Code != c.first {
 				t.Fatalf("first lookup status %d, want %d", w.Code, c.first)
 			}
@@ -105,9 +107,10 @@ func TestBrieflyCachesConfirmedMisses(t *testing.T) {
 }
 
 type fixtureProvider struct {
-	err          error
-	profileCalls int
-	postMedia    []instagram.Media
+	err              error
+	profileCalls     int
+	postMedia        []instagram.Media
+	postsUnavailable bool
 }
 
 type blockingProfileProvider struct {
@@ -142,7 +145,7 @@ func (c *observedContext) Done() <-chan struct{} {
 
 func TestTwoVisitorsShareColdProfileFetch(t *testing.T) {
 	provider := &blockingProfileProvider{started: make(chan struct{}), release: make(chan struct{})}
-	h := New(provider, proxy.New(), time.Minute)
+	h := New(provider, proxy.New(), testCachePolicy)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	var unblock sync.Once
@@ -217,11 +220,15 @@ func (p *pagingFixture) GetProfilePosts(_ context.Context, profile instagram.Pro
 func (p *fixtureProvider) GetProfile(context.Context, string) (instagram.Profile, error) {
 	p.profileCalls++
 	count := 12
-	return instagram.Profile{
+	profile := instagram.Profile{
 		Username: "sample", DisplayName: "Sample", Bio: "<script>x</script>",
 		AvatarURL: "https://a.cdninstagram.com/avatar.jpg", PostCount: &count,
-		Posts: []instagram.PostPreview{{Shortcode: "AbCdEf12345", ThumbnailURL: "https://a.cdninstagram.com/thumb.jpg"}},
-	}, p.err
+		PostsUnavailable: p.postsUnavailable,
+	}
+	if !p.postsUnavailable {
+		profile.Posts = []instagram.PostPreview{{Shortcode: "AbCdEf12345", ThumbnailURL: "https://a.cdninstagram.com/thumb.jpg"}}
+	}
+	return profile, p.err
 }
 
 func (p *fixtureProvider) GetPost(context.Context, string) (instagram.Post, error) {
@@ -256,7 +263,7 @@ func olderPostsLink(t *testing.T, w *httptest.ResponseRecorder) string {
 }
 
 func TestSearchRedirectsToLocalRoutes(t *testing.T) {
-	h := New(&fixtureProvider{}, proxy.New(), time.Minute)
+	h := New(&fixtureProvider{}, proxy.New(), testCachePolicy)
 	for input, want := range map[string]string{
 		"sample": "/sample", "@Sample": "/sample", "AbCdEf12345": "/abcdef12345", "abcdefghijk": "/abcdefghijk",
 		"p/AbCdEf12345": "/p/AbCdEf12345",
@@ -275,7 +282,7 @@ func TestSearchRedirectsToLocalRoutes(t *testing.T) {
 
 func TestRendersLocalMediaAndCachesProfiles(t *testing.T) {
 	provider := &fixtureProvider{}
-	h := New(provider, proxy.New(), time.Minute)
+	h := New(provider, proxy.New(), testCachePolicy)
 	for path, fragments := range map[string][]string{
 		"/sample":        {`href="/p/AbCdEf12345"`, `/proxy?ref=`, `&lt;script&gt;x&lt;/script&gt;`},
 		"/SAMPLE":        {`@sample`, `/proxy?ref=`},
@@ -300,7 +307,7 @@ func TestRendersLocalMediaAndCachesProfiles(t *testing.T) {
 }
 
 func TestPostCarouselArrowsTargetHiddenMarkers(t *testing.T) {
-	h := New(&fixtureProvider{}, proxy.New(), time.Minute)
+	h := New(&fixtureProvider{}, proxy.New(), testCachePolicy)
 	w := testRequest(h, "/p/AbCdEf12345")
 	body := w.Body.String()
 	for _, fragment := range []string{
@@ -325,7 +332,7 @@ func TestPostCarouselArrowsTargetHiddenMarkers(t *testing.T) {
 }
 
 func TestSingleMediaPostHasNoCarouselControls(t *testing.T) {
-	h := New(&fixtureProvider{postMedia: []instagram.Media{{URL: "https://a.fbcdn.net/video.mp4", Video: true}}}, proxy.New(), time.Minute)
+	h := New(&fixtureProvider{postMedia: []instagram.Media{{URL: "https://a.fbcdn.net/video.mp4", Video: true}}}, proxy.New(), testCachePolicy)
 	w := testRequest(h, "/p/AbCdEf12345")
 	body := w.Body.String()
 	if w.Code != 200 || !strings.Contains(body, `<video controls playsinline preload="metadata"`) ||
@@ -338,7 +345,7 @@ func TestUpstreamErrorsRenderStatusPages(t *testing.T) {
 	for err, status := range map[error]int{
 		instagram.ErrNotFound: 404, instagram.ErrPrivate: 403, instagram.ErrRateLimited: 429, instagram.ErrUpstream: 502,
 	} {
-		w := testRequest(New(&fixtureProvider{err: err}, proxy.New(), time.Minute), "/sample")
+		w := testRequest(New(&fixtureProvider{err: err}, proxy.New(), testCachePolicy), "/sample")
 		if w.Code != status || !strings.Contains(w.Body.String(), `<h1 id="error-title">`) {
 			t.Errorf("provider error %s = %d %s", err, w.Code, w.Body)
 		}
@@ -346,7 +353,7 @@ func TestUpstreamErrorsRenderStatusPages(t *testing.T) {
 }
 
 func TestLoginRedirectExplainsInstanceSpecificFailure(t *testing.T) {
-	h := New(&fixtureProvider{err: instagram.ErrLoginRequired}, proxy.New(), time.Minute)
+	h := New(&fixtureProvider{err: instagram.ErrLoginRequired}, proxy.New(), testCachePolicy)
 	w := testRequest(h, "/sample")
 	if w.Code != http.StatusBadGateway ||
 		!strings.Contains(w.Body.String(), "Instagram requested sign-in from this Gramless instance.") {
@@ -355,7 +362,7 @@ func TestLoginRedirectExplainsInstanceSpecificFailure(t *testing.T) {
 }
 
 func TestEmbeddedStylesAndProxyRoutes(t *testing.T) {
-	h := New(&fixtureProvider{}, proxy.New(), time.Minute)
+	h := New(&fixtureProvider{}, proxy.New(), testCachePolicy)
 	w := testRequest(h, "/static/style.css")
 	if w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/css") ||
 		!strings.Contains(w.Body.String(), "#0e0e0e") {
@@ -371,7 +378,7 @@ func TestEmbeddedStylesAndProxyRoutes(t *testing.T) {
 
 func TestOlderPostsLinkLoadsAndCachesOnePage(t *testing.T) {
 	provider := &pagingFixture{}
-	h := New(provider, proxy.New(), time.Minute)
+	h := New(provider, proxy.New(), testCachePolicy)
 
 	first := testRequest(h, "/sample")
 	if first.Code != 200 || provider.pageCalls != 0 || !strings.Contains(first.Body.String(), ">Next page</a>") {
@@ -405,7 +412,7 @@ func TestOlderPostsRateLimitPreservesProfile(t *testing.T) {
 	retryAt := time.Now().UTC().Truncate(time.Second).Add(time.Minute + time.Millisecond)
 	wantHeader := retryAt.Truncate(time.Second).Add(time.Second).Format(http.TimeFormat)
 	provider := &pagingFixture{pageError: &instagram.RateLimitError{RetryAt: retryAt}}
-	h := New(provider, proxy.New(), time.Minute)
+	h := New(provider, proxy.New(), testCachePolicy)
 	olderPath := olderPostsLink(t, testRequest(h, "/sample"))
 	w := testRequest(h, olderPath)
 	if w.Code != 429 || !strings.Contains(w.Body.String(), "Instagram rate limit reached") ||
@@ -417,7 +424,7 @@ func TestOlderPostsRateLimitPreservesProfile(t *testing.T) {
 
 func TestOlderPostsRejectsUnissuedCursorsBeforeFetch(t *testing.T) {
 	provider := &pagingFixture{}
-	h := New(provider, proxy.New(), time.Minute)
+	h := New(provider, proxy.New(), testCachePolicy)
 	olderPath := olderPostsLink(t, testRequest(h, "/sample"))
 	for _, path := range []string{
 		"/sample?after=next%2B%2F%3D",
@@ -432,5 +439,46 @@ func TestOlderPostsRejectsUnissuedCursorsBeforeFetch(t *testing.T) {
 	h.ServeHTTP(w, httptest.NewRequest("HEAD", olderPath, nil))
 	if w.Code != 405 || provider.pageCalls != 0 || provider.profileCalls != 1 {
 		t.Fatalf("HEAD status = %d, paging calls = %d, profile calls = %d", w.Code, provider.pageCalls, provider.profileCalls)
+	}
+}
+
+func TestProfileRefreshFallsBackOnlyForTransientFailures(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		status int
+	}{
+		{instagram.ErrUpstreamTimeout, http.StatusOK},
+		{instagram.ErrRateLimited, http.StatusOK},
+		{instagram.ErrPrivate, http.StatusForbidden},
+		{instagram.ErrNotFound, http.StatusNotFound},
+		{instagram.ErrLoginRequired, http.StatusBadGateway},
+	} {
+		t.Run(tc.err.Error(), func(t *testing.T) {
+			p := &fixtureProvider{}
+			h := New(p, proxy.New(), CachePolicy{ProfileTTL: time.Nanosecond, StaleTTL: time.Minute})
+			if w := testRequest(h, "/sample"); w.Code != http.StatusOK {
+				t.Fatalf("warming cache returned %d", w.Code)
+			}
+			p.err = tc.err
+			w := testRequest(h, "/sample")
+			if w.Code != tc.status || p.profileCalls != 2 {
+				t.Fatalf("refresh returned %d after %d provider calls", w.Code, p.profileCalls)
+			}
+			if tc.err == instagram.ErrPrivate || tc.err == instagram.ErrLoginRequired {
+				p.err = instagram.ErrUpstreamTimeout
+				if w := testRequest(h, "/sample"); w.Code != http.StatusGatewayTimeout {
+					t.Fatalf("revoked profile reappeared after a later timeout, status %d", w.Code)
+				}
+			}
+		})
+	}
+}
+
+func TestProfileShowsBioWhenGridIsUnavailable(t *testing.T) {
+	h := New(&fixtureProvider{postsUnavailable: true}, proxy.New(), testCachePolicy)
+	w := testRequest(h, "/sample")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "&lt;script&gt;x&lt;/script&gt;") ||
+		!strings.Contains(w.Body.String(), "Recent posts are temporarily unavailable.") {
+		t.Fatalf("partial profile: status %d, body %s", w.Code, w.Body)
 	}
 }

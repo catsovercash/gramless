@@ -7,7 +7,11 @@ The Docker Compose service publishes port 8080 on the host’s loopback interfac
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `PORT` | `8080` | HTTP port when running the Go server directly |
-| `CACHE_TTL` | `7m` | Cache lifetime for profiles, older batches, and posts |
+| `CACHE_PROFILE_TTL` | `4m` | Fresh lifetime for profile metadata and its first grid |
+| `CACHE_GRID_TTL` | `5m` | Fresh lifetime for older grid pages |
+| `CACHE_POST_TTL` | `8m` | Fresh lifetime for individual posts |
+| `CACHE_STALE_TTL` | `2m` | Maximum time to serve a previously successful lookup after its fresh lifetime when a refresh fails temporarily. Set to `0s` to disable. |
+| `CACHE_TTL` | Unset | Legacy fallback for any unset profile, grid, or post TTL |
 | `USER_AGENT` | Desktop browser user agent | Optional override for Instagram metadata requests |
 | `MEDIA_MAX_STREAMS` | `16` | Concurrent upstream media requests per instance |
 | `MEDIA_MAX_TRANSFER_BYTES` | `67108864` (64 MiB) | Maximum body bytes per upstream media response |
@@ -27,7 +31,7 @@ The media proxy accepts encrypted references issued when Gramless renders provid
 
 All upstream media fetches share the concurrency cap, including preview misses and fallback streams. Cached previews can still be served when the cap is reached. The proxy returns 503 with `Retry-After` when all slots are in use. For video seeking, the proxy bounds single byte ranges to the transfer limit and preserves the upstream 206 and `Content-Range`. A full response over the limit is rejected when its size is known and aborted at the limit otherwise. Public instance operators can also rate-limit `/proxy` at the HTTPS reverse proxy.
 
-Confirmed missing profiles and posts are cached for 30 seconds. Rate limits, blocks, and older-page errors remain retryable.
+Confirmed missing profiles and posts are cached for 30 seconds. When a refresh fails temporarily, Gramless can serve an earlier successful result within the stale window and wait up to five seconds before retrying. A confirmed missing or private response, or a sign-in redirect, invalidates the stale result. Caches live in memory and reset when the instance restarts.
 
 ### Public media limits with NGINX
 
