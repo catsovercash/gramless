@@ -70,6 +70,7 @@ type profileData struct {
 	Bio           string               `json:"biography"`
 	BioLinks      json.RawMessage      `json:"bio_links"`
 	ExternalURL   json.RawMessage      `json:"external_url"`
+	Highlights    json.RawMessage      `json:"lox_highlights_connection"`
 	Avatar        string               `json:"profile_pic_url"`
 	HDProfilePic  struct{ URL string } `json:"hd_profile_pic_url_info"`
 	AllMediaCount *int                 `json:"all_media_count"`
@@ -119,8 +120,9 @@ func (d profileData) profile() Profile {
 	}
 	p := Profile{
 		Username: d.Username, DisplayName: d.FullName, Bio: d.Bio, AvatarURL: avatar,
-		BioLinks:  profileLinks(d.BioLinks, d.ExternalURL),
-		PostCount: d.count(), FollowerCount: visibleCount(d.Followers), FollowingCount: visibleCount(d.Following),
+		BioLinks:   profileLinks(d.BioLinks, d.ExternalURL),
+		Highlights: profileHighlights(d.Highlights, d.Username),
+		PostCount:  d.count(), FollowerCount: visibleCount(d.Followers), FollowingCount: visibleCount(d.Following),
 	}
 	if d.Timeline != nil {
 		batch := d.Timeline.page()

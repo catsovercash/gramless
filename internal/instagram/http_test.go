@@ -397,3 +397,35 @@ func TestProfileReadsDirectBioLinks(t *testing.T) {
 		}
 	}
 }
+
+func TestProfileReadsPublicHighlights(t *testing.T) {
+	const html = `<script type="application/json">{"data":{"xig_user_by_username":{
+		"username":"sample","lox_highlights_connection":{"edges":[
+			{"node":{"id":"100123","title":"Launch","owner_username":"sample","cover_media_cropped_thumbnail_url":"https://a.cdninstagram.com/cover.jpg"}},
+			{"node":{"id":"100456","title":"Other account","owner_username":"other"}},
+			{"node":{"id":"../invalid","title":"Invalid","owner_username":"sample"}}
+		]}
+	}}}</script>`
+	profile, err := NewHTTPProvider(fixtureClient(t, "/sample/", 200, html), "").GetProfile(context.Background(), "sample")
+	if err != nil || len(profile.Highlights) != 1 || profile.Highlights[0].ID != "100123" ||
+		profile.Highlights[0].Title != "Launch" || profile.Highlights[0].CoverURL == "" {
+		t.Fatalf("highlights = %+v, error %v", profile.Highlights, err)
+	}
+}
+
+func TestHighlightReadsExactPublicReel(t *testing.T) {
+	const html = `<script type="application/json">{"data":{"xdt_api__v1__feed__reels_media__connection":{"edges":[
+		{"node":{"id":"highlight:999","user":{"username":"other"},"items":[{"image_versions2":{"candidates":[{"url":"https://a.fbcdn.net/wrong.jpg"}]}}]}},
+		{"node":{"id":"highlight:100123","title":"Launch","user":{"username":"sample"},
+			"items":[
+				{"image_versions2":{"candidates":[{"url":"https://a.fbcdn.net/photo.jpg"}]}},
+				{"media_type":2,"video_versions":[{"url":"https://a.fbcdn.net/clip.mp4"}]}
+			]}}
+	]}}}</script>`
+	p := NewHTTPProvider(fixtureClient(t, "/stories/highlights/100123/", 200, html), "")
+	highlight, err := p.GetHighlight(context.Background(), "100123")
+	if err != nil || highlight.Title != "Launch" || highlight.Owner != "sample" || len(highlight.Media) != 2 ||
+		highlight.Media[0].URL != "https://a.fbcdn.net/photo.jpg" || !highlight.Media[1].Video {
+		t.Fatalf("highlight = %+v, error %v", highlight, err)
+	}
+}

@@ -44,6 +44,19 @@
     </ul>
     {{end}}
   </section>
+  {{with .Highlights}}
+  <section class="highlights" aria-labelledby="highlights-title">
+    <h2 id="highlights-title">Highlights</h2>
+    <ul>
+      {{range .}}
+      <li><a href="/stories/highlights/{{.ID}}">
+        {{with previewURL .CoverURL}}<img src="{{.}}" alt="" loading="lazy">{{end}}
+        <span>{{if .Title}}{{.Title}}{{else}}Highlight{{end}}</span>
+      </a></li>
+      {{end}}
+    </ul>
+  </section>
+  {{end}}
   <section aria-labelledby="posts">
     <h2 id="posts">{{if $.OlderPage}}Older posts{{else}}Recent posts{{end}}</h2>
     {{if $.Message}}
@@ -69,35 +82,21 @@
     {{end}}
   </section>
   {{end}}
+{{else if .Reel}}
+  <article class="post story-reel">
+    <header class="post-heading">
+      <h1>{{.Reel.Title}}</h1>
+      {{if username .Reel.Owner}}<a class="muted" href="/{{.Reel.Owner}}">@{{.Reel.Owner}}</a>{{end}}
+    </header>
+    {{template "media-gallery" .Reel.Media}}
+  </article>
 {{else if .Post}}
   <article class="post">
     <header class="post-heading">
       <h1>{{if username .Post.Author}}<a href="/{{.Post.Author}}">@{{.Post.Author}}</a>{{else}}Post{{end}}</h1>
       {{if not .Post.Timestamp.IsZero}}<time class="muted" datetime="{{.Post.Timestamp.UTC.Format "2006-01-02T15:04:05Z"}}">{{.Post.Timestamp.UTC.Format "Jan 2, 2006 · 15:04 UTC"}}</time>{{end}}
     </header>
-    {{if gt (len .Media) 1}}
-    <div class="carousel-frame">
-      <ol class="carousel" role="list" aria-label="Post carousel" tabindex="0">
-        {{range .Media}}
-        <li class="carousel-slide">
-          <span class="slide-target" id="slide-{{.Slide}}" hidden></span>
-          <div class="slide-media">
-            {{template "post-media" .}}
-            <span class="slide-count" aria-hidden="true">{{.Slide}} / {{len $.Media}}</span>
-            {{if .Prev}}<a class="slide-arrow slide-prev" href="#slide-{{.Prev}}" aria-label="Previous slide"><span aria-hidden="true">‹</span></a>{{end}}
-            {{if .Next}}<a class="slide-arrow slide-next" href="#slide-{{.Next}}" aria-label="Next slide"><span aria-hidden="true">›</span></a>{{end}}
-          </div>
-          {{template "post-download" .}}
-        </li>
-        {{end}}
-      </ol>
-    </div>
-    {{else}}
-    {{with index .Media 0}}
-    <div class="media">{{template "post-media" .}}</div>
-    {{template "post-download" .}}
-    {{end}}
-    {{end}}
+    {{template "media-gallery" .Media}}
     {{with .Post}}
     {{if .Caption}}<p class="prose">{{.Caption}}</p>{{end}}
     {{if or .LikeCount .CommentCount}}
@@ -118,6 +117,32 @@
 </main>
 </body>
 </html>
+
+{{define "media-gallery"}}
+    {{if gt (len .) 1}}
+    <div class="carousel-frame">
+      <ol class="carousel" role="list" aria-label="Media carousel" tabindex="0">
+        {{range .}}
+        <li class="carousel-slide">
+          <span class="slide-target" id="slide-{{.Slide}}" hidden></span>
+          <div class="slide-media">
+            {{template "post-media" .}}
+            <span class="slide-count" aria-hidden="true">{{.Slide}} / {{len $}}</span>
+            {{if .Prev}}<a class="slide-arrow slide-prev" href="#slide-{{.Prev}}" aria-label="Previous slide"><span aria-hidden="true">‹</span></a>{{end}}
+            {{if .Next}}<a class="slide-arrow slide-next" href="#slide-{{.Next}}" aria-label="Next slide"><span aria-hidden="true">›</span></a>{{end}}
+          </div>
+          {{template "post-download" .}}
+        </li>
+        {{end}}
+      </ol>
+    </div>
+    {{else}}
+    {{with index . 0}}
+    <div class="media">{{template "post-media" .}}</div>
+    {{template "post-download" .}}
+    {{end}}
+    {{end}}
+{{end}}
 
 {{define "post-media"}}
 {{if .Video}}

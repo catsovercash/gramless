@@ -40,6 +40,7 @@ type site struct {
 	profiles    *cache.Cache[instagram.Profile]
 	older       *cache.Cache[instagram.PostPage]
 	posts       *cache.Cache[postView]
+	highlights  *cache.Cache[reelView]
 	cursorKey   [32]byte
 	cachePolicy CachePolicy
 	stalePolicy cache.StalePolicy
@@ -54,6 +55,7 @@ type pageData struct {
 	Home, OlderPage       bool
 	Profile               *instagram.Profile
 	Post                  *instagram.Post
+	Reel                  *reelView
 	Media                 []mediaView
 }
 
@@ -66,6 +68,11 @@ type mediaView struct {
 type postView struct {
 	post  instagram.Post
 	media []mediaView
+}
+
+type reelView struct {
+	Title, Owner string
+	Media        []mediaView
 }
 
 type CachePolicy struct {
@@ -89,6 +96,7 @@ func New(provider instagram.Provider, media *proxy.Handler, policy CachePolicy) 
 		profiles:    cache.New[instagram.Profile](policy.ProfileTTL, 512),
 		older:       cache.New[instagram.PostPage](policy.GridTTL, 512),
 		posts:       cache.New[postView](policy.PostTTL, 512),
+		highlights:  cache.New[reelView](policy.PostTTL, 128),
 		cursorKey:   newCursorKey(),
 		cachePolicy: policy,
 		stalePolicy: cache.StalePolicy{
@@ -99,6 +107,7 @@ func New(provider instagram.Provider, media *proxy.Handler, policy CachePolicy) 
 	mux.HandleFunc("GET /", s.home)
 	mux.HandleFunc("GET /{username}", s.profile)
 	mux.HandleFunc("GET /p/{shortcode}", s.post)
+	mux.HandleFunc("GET /stories/highlights/{id}", s.highlight)
 	mux.Handle("GET /proxy", media)
 	mux.HandleFunc("GET /-/metrics", func(w http.ResponseWriter, r *http.Request) {
 		s.serveMetrics(w, media)
@@ -213,20 +222,26 @@ func (s *site) loadPost(ctx context.Context, shortcode string) (postView, error)
 	if err != nil {
 		return postView{}, err
 	}
+	media := buildMediaViews(post.Media, "gramless-"+shortcode)
+	if len(media) == 0 {
+		return postView{}, instagram.ErrUpstream
+	}
+	return postView{post: post, media: media}, nil
+}
+
+func buildMediaViews(items []instagram.Media, filename string) []mediaView {
 	var media []mediaView
-	for _, item := range post.Media {
+	for _, item := range items {
 		if proxy.IsAllowedURL(item.URL) {
 			media = append(media, mediaView{Src: item.URL, Poster: item.PosterURL, Alt: item.Alt, Video: item.Video})
 		}
 	}
-	if len(media) == 0 {
-		return postView{}, instagram.ErrUpstream
-	}
-	filename := "gramless-" + shortcode
 	for i := range media {
 		media[i].DownloadName = filename
 		if len(media) > 1 {
-			media[i].DownloadName = fmt.Sprintf("%s-%02d", filename, i+1)
+			if filename != "" {
+				media[i].DownloadName = fmt.Sprintf("%s-%02d", filename, i+1)
+			}
 			media[i].Slide = i + 1
 			media[i].Prev = i
 			if i+1 < len(media) {
@@ -234,7 +249,41 @@ func (s *site) loadPost(ctx context.Context, shortcode string) (postView, error)
 			}
 		}
 	}
-	return postView{post: post, media: media}, nil
+	return media
+}
+
+func (s *site) highlight(w http.ResponseWriter, r *http.Request) {
+	s.requests.Add(1)
+	id := r.PathValue("id")
+	provider, ok := s.provider.(instagram.HighlightsProvider)
+	if !ok || !instagram.ValidHighlightID(id) {
+		s.writeError(w, instagram.ErrNotFound)
+		return
+	}
+	view, err := getMetadata(r.Context(), s.highlights, id, s.cachePolicy.PostTTL, s.stalePolicy, func(ctx context.Context) (reelView, error) {
+		reel, err := provider.GetHighlight(ctx, id)
+		if err != nil {
+			return reelView{}, err
+		}
+		return newReelView(reel, "Highlight")
+	})
+	if err != nil {
+		s.writeError(w, err)
+		return
+	}
+	s.render(w, http.StatusOK, pageData{Title: view.Title, Reel: &view})
+}
+
+func newReelView(reel instagram.StoryReel, fallback string) (reelView, error) {
+	media := buildMediaViews(reel.Media, "")
+	if len(media) == 0 {
+		return reelView{}, instagram.ErrUpstream
+	}
+	title := strings.TrimSpace(reel.Title)
+	if title == "" {
+		title = fallback
+	}
+	return reelView{Title: title, Owner: reel.Owner, Media: media}, nil
 }
 
 func isTransientMetadataError(err error) bool {

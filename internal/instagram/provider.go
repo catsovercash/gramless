@@ -46,10 +46,24 @@ type Profile struct {
 	Username, DisplayName, Bio, AvatarURL    string
 	PostCount, FollowerCount, FollowingCount *int
 	BioLinks                                 []ProfileLink
+	Highlights                               []HighlightPreview
 	Posts                                    []PostPreview
 	PostsUnavailable                         bool
 	NextCursor                               string
 	pagination                               profilePagination
+}
+
+type HighlightsProvider interface {
+	GetHighlight(context.Context, string) (StoryReel, error)
+}
+
+type HighlightPreview struct {
+	ID, Title, CoverURL string
+}
+
+type StoryReel struct {
+	Title, Owner string
+	Media        []Media
 }
 
 type ProfileLink struct {

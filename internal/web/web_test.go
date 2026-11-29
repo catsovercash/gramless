@@ -311,7 +311,7 @@ func TestPostCarouselArrowsTargetHiddenMarkers(t *testing.T) {
 	w := testRequest(h, "/p/AbCdEf12345")
 	body := w.Body.String()
 	for _, fragment := range []string{
-		`aria-label="Post carousel"`, `<span class="slide-target" id="slide-1" hidden></span>`,
+		`aria-label="Media carousel"`, `<span class="slide-target" id="slide-1" hidden></span>`,
 		`<span class="slide-target" id="slide-2" hidden></span>`,
 		`href="#slide-2" aria-label="Next slide"`, `href="#slide-1" aria-label="Previous slide"`,
 		"1 / 2", "2 / 2", `<video controls playsinline preload="none"`,
@@ -337,7 +337,7 @@ func TestSingleMediaPostHasNoCarouselControls(t *testing.T) {
 	w := testRequest(h, "/p/AbCdEf12345")
 	body := w.Body.String()
 	if w.Code != 200 || !strings.Contains(body, `<video controls playsinline preload="metadata"`) ||
-		strings.Contains(body, `aria-label="Post carousel"`) || strings.Contains(body, "Next slide") ||
+		strings.Contains(body, `aria-label="Media carousel"`) || strings.Contains(body, "Next slide") ||
 		strings.Count(body, ">Download video</a>") != 1 {
 		t.Fatalf("single media post: status %d, body %s", w.Code, body)
 	}
@@ -502,5 +502,36 @@ func TestProfileShowsBioWhenGridIsUnavailable(t *testing.T) {
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "&lt;script&gt;x&lt;/script&gt;") ||
 		!strings.Contains(w.Body.String(), "Recent posts are temporarily unavailable.") {
 		t.Fatalf("partial profile: status %d, body %s", w.Code, w.Body)
+	}
+}
+
+type highlightsFixture struct{ fixtureProvider }
+
+func (p *highlightsFixture) GetProfile(ctx context.Context, username string) (instagram.Profile, error) {
+	profile, err := p.fixtureProvider.GetProfile(ctx, username)
+	profile.Highlights = []instagram.HighlightPreview{{ID: "100123", Title: "Launch", CoverURL: "https://a.cdninstagram.com/cover.jpg"}}
+	return profile, err
+}
+
+func (*highlightsFixture) GetHighlight(_ context.Context, id string) (instagram.StoryReel, error) {
+	if id != "100123" {
+		return instagram.StoryReel{}, instagram.ErrNotFound
+	}
+	return instagram.StoryReel{Title: "Launch", Owner: "sample",
+		Media: []instagram.Media{{URL: "https://a.cdninstagram.com/photo.jpg"}, {URL: "https://a.fbcdn.net/clip.mp4", Video: true}}}, nil
+}
+
+func TestPublicHighlightRendersThroughMediaProxy(t *testing.T) {
+	h := New(&highlightsFixture{}, proxy.New(), testCachePolicy)
+	profile := testRequest(h, "/sample")
+	if profile.Code != http.StatusOK || !strings.Contains(profile.Body.String(), `href="/stories/highlights/100123"`) {
+		t.Fatalf("profile did not link to the highlight, status %d", profile.Code)
+	}
+	w := testRequest(h, "/stories/highlights/100123")
+	body := w.Body.String()
+	if w.Code != http.StatusOK || !strings.Contains(body, "<h1>Launch</h1>") ||
+		!strings.Contains(body, `aria-label="Media carousel"`) || !strings.Contains(body, `src="/proxy?ref=`) ||
+		strings.Contains(body, "Download video") || strings.Contains(body, "fbcdn.net") {
+		t.Fatalf("highlight response %d: %s", w.Code, body)
 	}
 }
