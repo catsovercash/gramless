@@ -23,6 +23,8 @@ On an Instagram 429, new metadata fetches pause for the upstream `Retry-After` d
 
 Avatars and grid thumbnails can share a CDN fetch and stay in memory for up to two minutes, subject to the upstream freshness headers. The cache holds up to 128 images of 256 KiB each with a known content length. Grid tiles use smaller source variants when supplied. Video, range requests, and full-size post media stream through the proxy.
 
+The media proxy accepts encrypted references issued when Gramless renders provider media. Links expire after 20 minutes or when the instance restarts. Reload the page to get fresh links. Reverse proxy request logs should omit query strings.
+
 All upstream media fetches share the concurrency cap, including preview misses and fallback streams. Cached previews can still be served when the cap is reached. The proxy returns 503 with `Retry-After` when all slots are in use. For video seeking, the proxy bounds single byte ranges to the transfer limit and preserves the upstream 206 and `Content-Range`. A full response over the limit is rejected when its size is known and aborted at the limit otherwise. Public instance operators can also rate-limit `/proxy` at the HTTPS reverse proxy.
 
 Confirmed missing profiles and posts are cached for 30 seconds. Rate limits, blocks, and older-page errors remain retryable.

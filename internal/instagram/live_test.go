@@ -43,11 +43,12 @@ func TestLiveInstagram(t *testing.T) {
 					break
 				}
 			}
-			path := proxy.PreviewURL(target)
+			media := proxy.NewWithLimits(proxy.Limits{MaxTransferBytes: 2 << 20})
+			path := media.Reference(target, true)
 			if path == "" {
 				t.Fatal("no proxyable profile preview")
 			}
-			server := httptest.NewServer(proxy.NewWithLimits(proxy.Limits{MaxTransferBytes: 2 << 20}))
+			server := httptest.NewServer(media)
 			defer server.Close()
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+path, nil)
 			if err != nil {

@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const previewRequestURL = "/proxy?url=https%3A%2F%2Fa.fbcdn.net%2Fthumb%3Fsig%3D1&preview=1"
+const previewTarget = "https://a.fbcdn.net/thumb?sig=1"
 
 func TestPreviewSharesConcurrentVisitors(t *testing.T) {
 	const body = "thumb"
@@ -29,7 +29,7 @@ func TestPreviewSharesConcurrentVisitors(t *testing.T) {
 		return previewResponse(http.StatusOK, "image/jpeg", body), nil
 	}))
 	get := func() *httptest.ResponseRecorder {
-		r := httptest.NewRequest(http.MethodGet, previewRequestURL, nil)
+		r := httptest.NewRequest(http.MethodGet, h.Reference(previewTarget, true), nil)
 		r.Header.Set("Cookie", "browser_identity=private")
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
@@ -72,7 +72,7 @@ func TestPreviewSharesRateLimitOnlyWithCurrentWaiters(t *testing.T) {
 	}))
 	get := func() *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, previewRequestURL, nil))
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, h.Reference(previewTarget, true), nil))
 		return w
 	}
 	first, second := make(chan *httptest.ResponseRecorder, 1), make(chan *httptest.ResponseRecorder, 1)
@@ -126,7 +126,7 @@ func TestCanceledPreviewLeaderHasOneReplacement(t *testing.T) {
 	defer cancel()
 	get := func(ctx context.Context, done chan<- *httptest.ResponseRecorder) {
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, previewRequestURL, nil).WithContext(ctx))
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, h.Reference(previewTarget, true), nil).WithContext(ctx))
 		done <- w
 	}
 	leader := make(chan *httptest.ResponseRecorder, 1)
@@ -167,7 +167,7 @@ func TestPreviewStreamsRedirectedMediaWithoutRetainingMapping(t *testing.T) {
 	}))
 	for range 2 {
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, previewRequestURL, nil))
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, h.Reference(previewTarget, true), nil))
 		if w.Code != 200 || w.Body.String() != "thumb" {
 			t.Fatalf("redirected media got %d %q", w.Code, w.Body.String())
 		}
@@ -189,7 +189,7 @@ func TestPreviewRangeBypassesStoredImage(t *testing.T) {
 		return previewResponse(http.StatusOK, "image/jpeg", "thumb"), nil
 	}))
 	for _, byteRange := range []string{"", "bytes=1-2", ""} {
-		r := httptest.NewRequest(http.MethodGet, previewRequestURL, nil)
+		r := httptest.NewRequest(http.MethodGet, h.Reference(previewTarget, true), nil)
 		if byteRange != "" {
 			r.Header.Set("Range", byteRange)
 		}
@@ -240,7 +240,7 @@ func TestPreviewStreamsIneligibleMedia(t *testing.T) {
 			}))
 			for range 2 {
 				w := httptest.NewRecorder()
-				h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, previewRequestURL, nil))
+				h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, h.Reference(previewTarget, true), nil))
 				if w.Code != http.StatusOK || w.Body.String() != tc.body || w.Header().Get("Content-Type") != tc.contentType ||
 					w.Header().Get("Set-Cookie") != "" {
 					t.Fatalf("response %d with %d body bytes and headers %v", w.Code, w.Body.Len(), w.Header())

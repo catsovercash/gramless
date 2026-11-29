@@ -2,6 +2,7 @@
 package proxy
 
 import (
+	"crypto/cipher"
 	"io"
 	"math"
 	"mime"
@@ -25,6 +26,8 @@ var (
 
 type Handler struct {
 	client              *http.Client
+	references          cipher.AEAD
+	now                 func() time.Time
 	streams             chan struct{}
 	maxTransferBytes    int64
 	previews            *previewCache
@@ -88,7 +91,7 @@ func newHandlerWithLimits(transport http.RoundTripper, limits Limits) *Handler {
 	}
 	h := &Handler{
 		previews: newPreviewCache(), streams: make(chan struct{}, limits.ConcurrentStreams),
-		maxTransferBytes: limits.MaxTransferBytes,
+		maxTransferBytes: limits.MaxTransferBytes, references: newReferenceCipher(), now: time.Now,
 	}
 	h.client = &http.Client{
 		Transport: countedTransport{transport: transport, handler: h},
@@ -125,24 +128,11 @@ func (t countedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return resp, err
 }
 
-// URL converts an approved origin URL to a relative media proxy URL.
-func URL(raw string) string {
-	if IsAllowedURL(raw) {
-		return "/proxy?url=" + url.QueryEscape(raw)
-	}
-	return ""
-}
-
-// PreviewURL marks an avatar or grid thumbnail as eligible for server-side caching.
-func PreviewURL(raw string) string {
-	if proxyURL := URL(raw); proxyURL != "" {
-		return proxyURL + "&preview=1"
-	}
-	return ""
-}
-
 // IsAllowedURL reports whether a target is eligible for media proxying.
 func IsAllowedURL(raw string) bool {
+	if len(raw) > maxMediaURLBytes {
+		return false
+	}
 	target, err := url.Parse(raw)
 	return err == nil && allowed(target)
 }
@@ -180,10 +170,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method not allowed.", http.StatusMethodNotAllowed)
 		return
 	}
-	query := r.URL.Query()
-	target, err := url.Parse(query.Get("url"))
-	if err != nil || !allowed(target) {
-		http.Error(w, "Invalid media URL.", http.StatusBadRequest)
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || len(query) != 1 || len(query["ref"]) != 1 {
+		http.Error(w, "A media reference is required.", http.StatusBadRequest)
+		return
+	}
+	target, preview := h.openReference(query.Get("ref"))
+	if target == nil {
+		http.Error(w, "Media reference is invalid or expired. Reload the page.", http.StatusNotFound)
 		return
 	}
 	req, err := http.NewRequestWithContext(r.Context(), r.Method, target.String(), nil)
@@ -206,7 +200,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		req.Header.Set("Range", value)
 	}
 
-	if r.Method == http.MethodGet && len(r.Header.Values("Range")) == 0 && query.Get("preview") == "1" {
+	if r.Method == http.MethodGet && len(r.Header.Values("Range")) == 0 && preview {
 		h.servePreview(w, req)
 		return
 	}

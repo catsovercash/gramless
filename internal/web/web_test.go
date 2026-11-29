@@ -92,7 +92,7 @@ func TestBrieflyCachesConfirmedMisses(t *testing.T) {
 	} {
 		t.Run(c.err.Error(), func(t *testing.T) {
 			p := &fixtureProvider{err: c.err}
-			h := New(p, http.NotFoundHandler(), time.Minute)
+			h := New(p, proxy.New(), time.Minute)
 			if w := testRequest(h, "/sample"); w.Code != c.first {
 				t.Fatalf("first lookup status %d, want %d", w.Code, c.first)
 			}
@@ -142,7 +142,7 @@ func (c *observedContext) Done() <-chan struct{} {
 
 func TestTwoVisitorsShareColdProfileFetch(t *testing.T) {
 	provider := &blockingProfileProvider{started: make(chan struct{}), release: make(chan struct{})}
-	h := New(provider, http.NotFoundHandler(), time.Minute)
+	h := New(provider, proxy.New(), time.Minute)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	var unblock sync.Once
@@ -256,7 +256,7 @@ func olderPostsLink(t *testing.T, w *httptest.ResponseRecorder) string {
 }
 
 func TestSearchRedirectsToLocalRoutes(t *testing.T) {
-	h := New(&fixtureProvider{}, http.NotFoundHandler(), time.Minute)
+	h := New(&fixtureProvider{}, proxy.New(), time.Minute)
 	for input, want := range map[string]string{
 		"sample": "/sample", "@Sample": "/sample", "AbCdEf12345": "/abcdef12345", "abcdefghijk": "/abcdefghijk",
 		"p/AbCdEf12345": "/p/AbCdEf12345",
@@ -275,11 +275,11 @@ func TestSearchRedirectsToLocalRoutes(t *testing.T) {
 
 func TestRendersLocalMediaAndCachesProfiles(t *testing.T) {
 	provider := &fixtureProvider{}
-	h := New(provider, http.NotFoundHandler(), time.Minute)
+	h := New(provider, proxy.New(), time.Minute)
 	for path, fragments := range map[string][]string{
-		"/sample":        {`href="/p/AbCdEf12345"`, `/proxy?url=`, `&amp;preview=1`, `&lt;script&gt;x&lt;/script&gt;`},
-		"/SAMPLE":        {`@sample`, `/proxy?url=`},
-		"/p/AbCdEf12345": {`<video controls`, `/proxy?url=`, `datetime="2023-11-14T22:13:20Z"`, "Hello"},
+		"/sample":        {`href="/p/AbCdEf12345"`, `/proxy?ref=`, `&lt;script&gt;x&lt;/script&gt;`},
+		"/SAMPLE":        {`@sample`, `/proxy?ref=`},
+		"/p/AbCdEf12345": {`<video controls`, `/proxy?ref=`, `datetime="2023-11-14T22:13:20Z"`, "Hello"},
 		"/":              {`<input`, `href="/static/style.css?v=`},
 	} {
 		w := testRequest(h, path)
@@ -300,7 +300,7 @@ func TestRendersLocalMediaAndCachesProfiles(t *testing.T) {
 }
 
 func TestPostCarouselArrowsTargetHiddenMarkers(t *testing.T) {
-	h := New(&fixtureProvider{}, http.NotFoundHandler(), time.Minute)
+	h := New(&fixtureProvider{}, proxy.New(), time.Minute)
 	w := testRequest(h, "/p/AbCdEf12345")
 	body := w.Body.String()
 	for _, fragment := range []string{
@@ -325,7 +325,7 @@ func TestPostCarouselArrowsTargetHiddenMarkers(t *testing.T) {
 }
 
 func TestSingleMediaPostHasNoCarouselControls(t *testing.T) {
-	h := New(&fixtureProvider{postMedia: []instagram.Media{{URL: "https://a.fbcdn.net/video.mp4", Video: true}}}, http.NotFoundHandler(), time.Minute)
+	h := New(&fixtureProvider{postMedia: []instagram.Media{{URL: "https://a.fbcdn.net/video.mp4", Video: true}}}, proxy.New(), time.Minute)
 	w := testRequest(h, "/p/AbCdEf12345")
 	body := w.Body.String()
 	if w.Code != 200 || !strings.Contains(body, `<video controls playsinline preload="metadata"`) ||
@@ -338,7 +338,7 @@ func TestUpstreamErrorsRenderStatusPages(t *testing.T) {
 	for err, status := range map[error]int{
 		instagram.ErrNotFound: 404, instagram.ErrPrivate: 403, instagram.ErrRateLimited: 429, instagram.ErrUpstream: 502,
 	} {
-		w := testRequest(New(&fixtureProvider{err: err}, http.NotFoundHandler(), time.Minute), "/sample")
+		w := testRequest(New(&fixtureProvider{err: err}, proxy.New(), time.Minute), "/sample")
 		if w.Code != status || !strings.Contains(w.Body.String(), `<h1 id="error-title">`) {
 			t.Errorf("provider error %s = %d %s", err, w.Code, w.Body)
 		}
@@ -346,7 +346,7 @@ func TestUpstreamErrorsRenderStatusPages(t *testing.T) {
 }
 
 func TestLoginRedirectExplainsInstanceSpecificFailure(t *testing.T) {
-	h := New(&fixtureProvider{err: instagram.ErrLoginRequired}, http.NotFoundHandler(), time.Minute)
+	h := New(&fixtureProvider{err: instagram.ErrLoginRequired}, proxy.New(), time.Minute)
 	w := testRequest(h, "/sample")
 	if w.Code != http.StatusBadGateway ||
 		!strings.Contains(w.Body.String(), "Instagram requested sign-in from this Gramless instance.") {
@@ -371,7 +371,7 @@ func TestEmbeddedStylesAndProxyRoutes(t *testing.T) {
 
 func TestOlderPostsLinkLoadsAndCachesOnePage(t *testing.T) {
 	provider := &pagingFixture{}
-	h := New(provider, http.NotFoundHandler(), time.Minute)
+	h := New(provider, proxy.New(), time.Minute)
 
 	first := testRequest(h, "/sample")
 	if first.Code != 200 || provider.pageCalls != 0 || !strings.Contains(first.Body.String(), ">Next page</a>") {
@@ -405,7 +405,7 @@ func TestOlderPostsRateLimitPreservesProfile(t *testing.T) {
 	retryAt := time.Now().UTC().Truncate(time.Second).Add(time.Minute + time.Millisecond)
 	wantHeader := retryAt.Truncate(time.Second).Add(time.Second).Format(http.TimeFormat)
 	provider := &pagingFixture{pageError: &instagram.RateLimitError{RetryAt: retryAt}}
-	h := New(provider, http.NotFoundHandler(), time.Minute)
+	h := New(provider, proxy.New(), time.Minute)
 	olderPath := olderPostsLink(t, testRequest(h, "/sample"))
 	w := testRequest(h, olderPath)
 	if w.Code != 429 || !strings.Contains(w.Body.String(), "Instagram rate limit reached") ||
@@ -417,7 +417,7 @@ func TestOlderPostsRateLimitPreservesProfile(t *testing.T) {
 
 func TestOlderPostsRejectsUnissuedCursorsBeforeFetch(t *testing.T) {
 	provider := &pagingFixture{}
-	h := New(provider, http.NotFoundHandler(), time.Minute)
+	h := New(provider, proxy.New(), time.Minute)
 	olderPath := olderPostsLink(t, testRequest(h, "/sample"))
 	for _, path := range []string{
 		"/sample?after=next%2B%2F%3D",

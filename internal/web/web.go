@@ -31,15 +31,8 @@ var styleURL = fmt.Sprintf("/static/style.css?v=%x", sha256.Sum256(styleCSS))
 
 const missingTTL = 30 * time.Second
 
-var page = template.Must(template.New("page").Funcs(template.FuncMap{
-	"styleURL":   func() string { return styleURL },
-	"mediaURL":   proxy.URL,
-	"previewURL": proxy.PreviewURL,
-	"count":      formatCount,
-	"username":   instagram.ValidUsername,
-}).Parse(pageHTML))
-
 type site struct {
+	page      *template.Template
 	provider  instagram.Provider
 	profiles  *cache.Cache[instagram.Profile]
 	older     *cache.Cache[instagram.PostPage]
@@ -71,8 +64,15 @@ type postView struct {
 	media []mediaView
 }
 
-func New(provider instagram.Provider, media http.Handler, ttl time.Duration) http.Handler {
+func New(provider instagram.Provider, media *proxy.Handler, ttl time.Duration) http.Handler {
 	s := &site{
+		page: template.Must(template.New("page").Funcs(template.FuncMap{
+			"styleURL":   func() string { return styleURL },
+			"mediaURL":   func(raw string) string { return media.Reference(raw, false) },
+			"previewURL": func(raw string) string { return media.Reference(raw, true) },
+			"count":      formatCount,
+			"username":   instagram.ValidUsername,
+		}).Parse(pageHTML)),
 		provider:  provider,
 		profiles:  cache.New[instagram.Profile](ttl, 512),
 		older:     cache.New[instagram.PostPage](ttl, 512),
@@ -112,12 +112,12 @@ func (s *site) home(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, location, http.StatusSeeOther)
 			return
 		}
-		render(w, http.StatusBadRequest, pageData{
+		s.render(w, http.StatusBadRequest, pageData{
 			Home: true, Query: query, Message: "Enter a username, p/SHORTCODE, or an Instagram link.",
 		})
 		return
 	}
-	render(w, http.StatusOK, pageData{Home: true})
+	s.render(w, http.StatusOK, pageData{Home: true})
 }
 
 func (s *site) profile(w http.ResponseWriter, r *http.Request) {
@@ -131,7 +131,7 @@ func (s *site) profile(w http.ResponseWriter, r *http.Request) {
 	if token := r.URL.Query().Get("after"); token != "" {
 		after = s.readCursor(username, token)
 		if after == "" {
-			render(w, http.StatusBadRequest, pageData{Title: "Invalid page", Message: "Open the profile and select Next page."})
+			s.render(w, http.StatusBadRequest, pageData{Title: "Invalid page", Message: "Open the profile and select Next page."})
 			return
 		}
 		if r.Method == http.MethodHead {
@@ -172,7 +172,7 @@ func (s *site) profile(w http.ResponseWriter, r *http.Request) {
 		token := s.signCursor(username, next) + "." + next
 		data.NextPageURL = "/" + username + "?after=" + url.QueryEscape(token) + "#posts"
 	}
-	render(w, status, data)
+	s.render(w, status, data)
 }
 
 func (s *site) post(w http.ResponseWriter, r *http.Request) {
@@ -189,7 +189,7 @@ func (s *site) post(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, err)
 		return
 	}
-	render(w, http.StatusOK, pageData{Title: "Post " + shortcode, Post: &view.post, Media: view.media})
+	s.render(w, http.StatusOK, pageData{Title: "Post " + shortcode, Post: &view.post, Media: view.media})
 }
 
 func (s *site) loadPost(ctx context.Context, shortcode string) (postView, error) {
@@ -199,8 +199,8 @@ func (s *site) loadPost(ctx context.Context, shortcode string) (postView, error)
 	}
 	var media []mediaView
 	for _, item := range post.Media {
-		if src := proxy.URL(item.URL); src != "" {
-			media = append(media, mediaView{Src: src, Poster: proxy.URL(item.PosterURL), Alt: item.Alt, Video: item.Video})
+		if proxy.IsAllowedURL(item.URL) {
+			media = append(media, mediaView{Src: item.URL, Poster: item.PosterURL, Alt: item.Alt, Video: item.Video})
 		}
 	}
 	if len(media) == 0 {
@@ -234,7 +234,7 @@ func getMetadata[T any](ctx context.Context, store *cache.Cache[T], key string, 
 
 func (s *site) writeError(w http.ResponseWriter, err error) {
 	status, title, message := s.errorDetails(w, err)
-	render(w, status, pageData{Title: title, Message: message})
+	s.render(w, status, pageData{Title: title, Message: message})
 }
 
 func (s *site) errorDetails(w http.ResponseWriter, err error) (status int, title, message string) {
@@ -270,9 +270,9 @@ func (s *site) errorDetails(w http.ResponseWriter, err error) (status int, title
 	}
 }
 
-func render(w http.ResponseWriter, status int, data pageData) {
+func (s *site) render(w http.ResponseWriter, status int, data pageData) {
 	var output bytes.Buffer
-	if err := page.Execute(&output, data); err != nil {
+	if err := s.page.Execute(&output, data); err != nil {
 		http.Error(w, "Unable to render this page.", http.StatusInternalServerError)
 		return
 	}

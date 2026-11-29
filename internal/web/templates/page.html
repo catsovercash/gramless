@@ -116,8 +116,8 @@
 
 {{define "post-media"}}
 {{if .Video}}
-<video controls playsinline preload="{{if .Slide}}none{{else}}metadata{{end}}"{{if .Poster}} poster="{{.Poster}}"{{end}} src="{{.Src}}" aria-label="{{if .Alt}}{{.Alt}}{{else}}Post video{{end}}">Your browser cannot play this video.</video>
+<video controls playsinline preload="{{if .Slide}}none{{else}}metadata{{end}}"{{with mediaURL .Poster}} poster="{{.}}"{{end}} src="{{mediaURL .Src}}" aria-label="{{if .Alt}}{{.Alt}}{{else}}Post video{{end}}">Your browser cannot play this video.</video>
 {{else}}
-<img src="{{.Src}}" alt="{{if .Alt}}{{.Alt}}{{else}}Post image{{end}}" loading="lazy" decoding="async">
+<img src="{{mediaURL .Src}}" alt="{{if .Alt}}{{.Alt}}{{else}}Post image{{end}}" loading="lazy" decoding="async">
 {{end}}
 {{end}}

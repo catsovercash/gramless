@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 type transportFunc func(*http.Request) (*http.Response, error)
@@ -33,7 +34,7 @@ func TestProxyForwardsRangeWithoutBrowserIdentity(t *testing.T) {
 			Body: io.NopCloser(strings.NewReader("234")),
 		}, nil
 	}))
-	r := httptest.NewRequest("GET", "/proxy?url="+url.QueryEscape("https://video.fbcdn.net/media.mp4?sig=1"), nil)
+	r := httptest.NewRequest("GET", h.Reference("https://video.fbcdn.net/media.mp4?sig=1", false), nil)
 	r.Header.Set("Range", "bytes=2-4")
 	for _, h := range []string{"Cookie", "Referer", "Authorization", "X-Forwarded-For", "If-None-Match"} {
 		r.Header.Set(h, "private")
@@ -58,6 +59,9 @@ func TestProxyValidatesTargetsAndRedirects(t *testing.T) {
 	}))
 	for _, target := range []string{"http://a.fbcdn.net/p", "https://notfbcdn.net/p", "https://fbcdn.net.example.test/p",
 		"https://a.fbcdn.net:444/p", "https://name@a.fbcdn.net/p", "https://127.0.0.1/p"} {
+		if ref := h.Reference(target, false); ref != "" {
+			t.Errorf("invalid target issued a reference")
+		}
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", "/proxy?url="+url.QueryEscape(target), nil))
 		if w.Code != 400 || calls != 0 {
@@ -65,7 +69,7 @@ func TestProxyValidatesTargetsAndRedirects(t *testing.T) {
 		}
 	}
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest("GET", "/proxy?url=https://a.fbcdn.net/p", nil))
+	h.ServeHTTP(w, httptest.NewRequest("GET", h.Reference("https://a.fbcdn.net/p", false), nil))
 	if w.Code != 502 || calls != 1 || w.Header().Get("Location") != "" {
 		t.Fatalf("redirect: status %d, upstream calls %d, headers %v", w.Code, calls, w.Header())
 	}
@@ -79,7 +83,7 @@ func TestProxyRejectsMalformedPartialContent(t *testing.T) {
 		}, nil
 	}))
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest("GET", "/proxy?url=https://video.fbcdn.net/media.mp4", nil)
+	r := httptest.NewRequest("GET", h.Reference("https://video.fbcdn.net/media.mp4", false), nil)
 	r.Header.Set("Range", "bytes=2-4")
 	h.ServeHTTP(w, r)
 	if w.Code != 502 {
@@ -107,7 +111,7 @@ func TestMediaBudget(t *testing.T) {
 			ContentLength: 5, Body: io.NopCloser(strings.NewReader("12345"))}, nil
 	}), Limits{ConcurrentStreams: 1, MaxTransferBytes: 4})
 	request := func(path string) *http.Request {
-		return httptest.NewRequest("GET", "/proxy?url=https://a.fbcdn.net/"+path, nil)
+		return httptest.NewRequest("GET", h.Reference("https://a.fbcdn.net/"+strings.TrimSuffix(path, "&preview=1"), strings.HasSuffix(path, "&preview=1")), nil)
 	}
 	done := make(chan struct{})
 	go func() {
@@ -149,7 +153,7 @@ func TestUnknownMediaSizeAbortsAtBudget(t *testing.T) {
 			t.Errorf("oversized stream wrote %q and aborted with %v", w.Body.String(), aborted)
 		}
 	}()
-	h.ServeHTTP(w, httptest.NewRequest("GET", "/proxy?url=https://a.fbcdn.net/image.jpg", nil))
+	h.ServeHTTP(w, httptest.NewRequest("GET", h.Reference("https://a.fbcdn.net/image.jpg", false), nil))
 }
 
 func TestProxyRejectsInconsistentPartialResponses(t *testing.T) {
@@ -170,7 +174,7 @@ func TestProxyRejectsInconsistentPartialResponses(t *testing.T) {
 					"Content-Type": {"video/mp4"}, "Content-Range": {tc.contentRange},
 				}, ContentLength: tc.length, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
 			}))
-			r := httptest.NewRequest("GET", "/proxy?url=https://a.fbcdn.net/video.mp4", nil)
+			r := httptest.NewRequest("GET", h.Reference("https://a.fbcdn.net/video.mp4", false), nil)
 			r.Header.Set("Range", "bytes=2-4")
 			w := httptest.NewRecorder()
 			defer func() {
@@ -198,8 +202,55 @@ func TestMediaRedirectDrainRespectsTransferBudget(t *testing.T) {
 			ContentLength: 4, Body: io.NopCloser(strings.NewReader("1234"))}, nil
 	}), Limits{ConcurrentStreams: 1, MaxTransferBytes: 4})
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest("GET", "/proxy?url=https://a.fbcdn.net/redirect", nil))
+	h.ServeHTTP(w, httptest.NewRequest("GET", h.Reference("https://a.fbcdn.net/redirect", false), nil))
 	if w.Code != 200 || w.Body.String() != "1234" || redirectBody.Len() < 4 {
 		t.Fatalf("status %d, response %q, consumed %d redirect bytes", w.Code, w.Body.String(), 8-redirectBody.Len())
+	}
+}
+
+func TestRawCDNURLDoesNotReachTransport(t *testing.T) {
+	h := newHandler(transportFunc(func(*http.Request) (*http.Response, error) {
+		t.Error("unissued URL reached upstream")
+		return &http.Response{StatusCode: 404, Body: http.NoBody}, nil
+	}))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/proxy?url=https://a.fbcdn.net/unissued.jpg", nil))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("raw URL returned %d", w.Code)
+	}
+}
+
+func TestMediaReferenceIsOpaqueAndExpires(t *testing.T) {
+	now := time.Unix(2000000000, 0)
+	h := newHandler(transportFunc(func(*http.Request) (*http.Response, error) {
+		t.Error("invalid reference reached upstream")
+		return &http.Response{StatusCode: 404, Body: http.NoBody}, nil
+	}))
+	h.now = func() time.Time { return now }
+	const target = "https://a.fbcdn.net/image.jpg?sig=private"
+	path := h.Reference(target, true)
+	if !strings.HasPrefix(path, "/proxy?ref=") || strings.Contains(path, "private") || strings.Contains(path, "fbcdn") {
+		t.Fatal("media reference was missing or contained the destination")
+	}
+	ref := strings.TrimPrefix(path, "/proxy?ref=")
+	if got, preview := h.openReference(ref); got == nil || got.String() != target || !preview {
+		t.Fatal("issued reference did not round-trip")
+	}
+	replacement := "A"
+	if ref[0] == 'A' {
+		replacement = "B"
+	}
+	for _, r := range []string{"/proxy?ref=" + replacement + ref[1:], path + "&preview=0"} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", r, nil))
+		if w.Code != http.StatusNotFound && w.Code != http.StatusBadRequest {
+			t.Errorf("invalid reference returned %d", w.Code)
+		}
+	}
+	now = now.Add(20 * time.Minute)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+	if w.Code != http.StatusNotFound {
+		t.Errorf("expired reference returned %d", w.Code)
 	}
 }
