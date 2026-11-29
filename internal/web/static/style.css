@@ -57,6 +57,7 @@ main.shell { padding-block: clamp(1.5rem, 5vw, 3rem); }
 .profile-heading { display: flex; align-items: center; gap: clamp(.75rem, 3vw, 1.25rem); overflow-wrap: anywhere; }
 .avatar { width: clamp(3.5rem, 14vw, 5rem); height: auto; aspect-ratio: 1; border-radius: 50%; object-fit: cover; border: 1px solid var(--border); background: var(--surface); }
 .handle { margin-top: .25rem; }
+.profile-story { display: inline-block; margin-top: .35rem; font-size: .85rem; }
 .counts { display: flex; flex-wrap: wrap; gap: .5rem clamp(.75rem, 4vw, 1.5rem); margin: 1rem 0 0; }
 .counts div { display: flex; gap: .35rem; align-items: baseline; }
 .counts dt { color: var(--muted); font-size: .85rem; }

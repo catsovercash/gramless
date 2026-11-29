@@ -71,6 +71,7 @@ type profileData struct {
 	BioLinks      json.RawMessage      `json:"bio_links"`
 	ExternalURL   json.RawMessage      `json:"external_url"`
 	Highlights    json.RawMessage      `json:"lox_highlights_connection"`
+	LatestStory   json.RawMessage      `json:"latest_reel_media"`
 	Avatar        string               `json:"profile_pic_url"`
 	HDProfilePic  struct{ URL string } `json:"hd_profile_pic_url_info"`
 	AllMediaCount *int                 `json:"all_media_count"`
@@ -123,6 +124,10 @@ func (d profileData) profile() Profile {
 		BioLinks:   profileLinks(d.BioLinks, d.ExternalURL),
 		Highlights: profileHighlights(d.Highlights, d.Username),
 		PostCount:  d.count(), FollowerCount: visibleCount(d.Followers), FollowingCount: visibleCount(d.Following),
+	}
+	var storyTimestamp int64
+	if json.Unmarshal(d.LatestStory, &storyTimestamp) == nil && storyTimestamp > 0 {
+		p.LatestStoryAt = time.Unix(storyTimestamp, 0)
 	}
 	if d.Timeline != nil {
 		batch := d.Timeline.page()

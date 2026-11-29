@@ -30,6 +30,7 @@
       <div>
         <h1 id="profile-title">{{if .DisplayName}}{{.DisplayName}}{{else}}@{{.Username}}{{end}}</h1>
         {{if .DisplayName}}<p class="muted handle">@{{.Username}}</p>{{end}}
+        {{if activeStory .LatestStoryAt}}<a class="profile-story" href="/stories/{{.Username}}">View story</a>{{end}}
       </div>
     </div>
     <dl class="counts">
@@ -146,9 +147,9 @@
 
 {{define "post-media"}}
 {{if .Video}}
-<video controls playsinline preload="{{if .Slide}}none{{else}}metadata{{end}}"{{with mediaURL .Poster}} poster="{{.}}"{{end}} src="{{mediaURL .Src}}" aria-label="{{if .Alt}}{{.Alt}}{{else}}Post video{{end}}">Your browser cannot play this video.</video>
+<video controls playsinline preload="{{if .Slide}}none{{else}}metadata{{end}}"{{with mediaURL .Poster .ExpiresAt}} poster="{{.}}"{{end}} src="{{mediaURL .Src .ExpiresAt}}" aria-label="{{if .Alt}}{{.Alt}}{{else}}Post video{{end}}">Your browser cannot play this video.</video>
 {{else}}
-<img src="{{mediaURL .Src}}" alt="{{if .Alt}}{{.Alt}}{{else}}Post image{{end}}" loading="lazy" decoding="async">
+<img src="{{mediaURL .Src .ExpiresAt}}" alt="{{if .Alt}}{{.Alt}}{{else}}Post image{{end}}" loading="lazy" decoding="async">
 {{end}}
 {{end}}
 

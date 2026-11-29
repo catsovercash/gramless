@@ -3,8 +3,10 @@ package instagram
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"regexp"
 	"strings"
+	"time"
 
 	"gramless/internal/proxy"
 )
@@ -42,7 +44,14 @@ func profileHighlights(raw json.RawMessage, username string) []HighlightPreview 
 	return highlights
 }
 
-const storyConnectionField = "xdt_api__v1__feed__reels_media__connection"
+const (
+	storyConnectionField = "xdt_api__v1__feed__reels_media__connection"
+	storyLifetime        = 24 * time.Hour
+)
+
+func ActiveStory(timestamp, now time.Time) bool {
+	return !timestamp.IsZero() && !timestamp.After(now) && now.Before(timestamp.Add(storyLifetime))
+}
 
 func (h *HTTPProvider) GetHighlight(ctx context.Context, id string) (StoryReel, error) {
 	if !ValidHighlightID(id) {
@@ -52,7 +61,25 @@ func (h *HTTPProvider) GetHighlight(ctx context.Context, id string) (StoryReel, 
 	if err != nil {
 		return StoryReel{}, err
 	}
-	return h.readStoryReel(body, func(node storyReelData) bool { return node.ID == "highlight:"+id })
+	return h.readStoryReel(body, false, func(node storyReelData) bool { return node.ID == "highlight:"+id })
+}
+
+func (h *HTTPProvider) GetStory(ctx context.Context, username string) (StoryReel, error) {
+	if !ValidUsername(username) {
+		return StoryReel{}, ErrNotFound
+	}
+	username = strings.ToLower(username)
+	body, _, err := h.fetchPage(ctx, "/stories/"+username+"/")
+	if err != nil {
+		return StoryReel{}, err
+	}
+	reel, err := h.readStoryReel(body, true, func(node storyReelData) bool {
+		return node.ID != "" && !strings.HasPrefix(node.ID, "highlight:") && strings.EqualFold(node.User.Username, username)
+	})
+	if errors.Is(err, ErrUnexpectedResponse) || errors.Is(err, ErrNotFound) {
+		return StoryReel{}, ErrStoryUnavailable
+	}
+	return reel, err
 }
 
 type storyReelData struct {
@@ -64,8 +91,9 @@ type storyReelData struct {
 	Items []json.RawMessage
 }
 
-func (h *HTTPProvider) readStoryReel(body []byte, matches func(storyReelData) bool) (StoryReel, error) {
+func (h *HTTPProvider) readStoryReel(body []byte, activeOnly bool, matches func(storyReelData) bool) (StoryReel, error) {
 	found := false
+	now := time.Now()
 	for _, result := range pageFields(body, storyConnectionField) {
 		var connection struct {
 			Edges []struct{ Node json.RawMessage }
@@ -85,9 +113,20 @@ func (h *HTTPProvider) readStoryReel(body []byte, matches func(storyReelData) bo
 			view := StoryReel{Title: reel.Title, Owner: reel.User.Username}
 			for _, raw := range reel.Items {
 				var item mediaData
-				if json.Unmarshal(raw, &item) == nil {
-					post, _ := item.post("")
-					view.Media = append(view.Media, post.Media...)
+				if json.Unmarshal(raw, &item) != nil {
+					continue
+				}
+				takenAt := time.Unix(item.TakenAt, 0)
+				if activeOnly && !ActiveStory(takenAt, now) {
+					continue
+				}
+				post, ok := item.post("")
+				if !ok {
+					continue
+				}
+				view.Media = append(view.Media, post.Media...)
+				if expires := takenAt.Add(storyLifetime); activeOnly && (view.ExpiresAt.IsZero() || expires.Before(view.ExpiresAt)) {
+					view.ExpiresAt = expires
 				}
 			}
 			if len(view.Media) != 0 {

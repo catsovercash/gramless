@@ -322,3 +322,19 @@ func TestDownloadReferenceRejectsUnsafeFilename(t *testing.T) {
 		t.Fatalf("issued a download reference for an unsafe filename")
 	}
 }
+
+func TestPlaybackReferenceExpiresAtEarlierDeadline(t *testing.T) {
+	now := time.Unix(2000000000, 0)
+	h := newHandler(transportFunc(func(*http.Request) (*http.Response, error) {
+		t.Fatal("expired playback reference reached upstream")
+		return nil, nil
+	}))
+	h.now = func() time.Time { return now }
+	path := h.ReferenceUntil("https://a.fbcdn.net/story.mp4", now.Add(time.Minute))
+	now = now.Add(time.Minute)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("expired story media returned HTTP %d", w.Code)
+	}
+}

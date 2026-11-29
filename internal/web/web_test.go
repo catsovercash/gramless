@@ -535,3 +535,44 @@ func TestPublicHighlightRendersThroughMediaProxy(t *testing.T) {
 		t.Fatalf("highlight response %d: %s", w.Code, body)
 	}
 }
+
+type storiesFixture struct {
+	fixtureProvider
+	timestamp time.Time
+	storyErr  error
+}
+
+func (p *storiesFixture) GetProfile(ctx context.Context, username string) (instagram.Profile, error) {
+	profile, err := p.fixtureProvider.GetProfile(ctx, username)
+	profile.LatestStoryAt = p.timestamp
+	return profile, err
+}
+
+func (p *storiesFixture) GetStory(_ context.Context, username string) (instagram.StoryReel, error) {
+	return instagram.StoryReel{Owner: username, ExpiresAt: p.timestamp.Add(24 * time.Hour),
+		Media: []instagram.Media{{URL: "https://a.cdninstagram.com/story.jpg"}}}, p.storyErr
+}
+
+func TestActiveStoryLinkAndUnavailableState(t *testing.T) {
+	p := &storiesFixture{timestamp: time.Now().Add(-time.Hour), storyErr: instagram.ErrStoryUnavailable}
+	h := New(p, proxy.New(), testCachePolicy)
+	profile := testRequest(h, "/sample")
+	if !strings.Contains(profile.Body.String(), `href="/stories/sample">View story</a>`) {
+		t.Fatal("active story is missing its link")
+	}
+	if w := testRequest(h, "/stories/sample"); w.Code != http.StatusNotFound ||
+		!strings.Contains(w.Body.String(), "Instagram did not make this story available to logged-out visitors.") {
+		t.Fatalf("unavailable story returned %d: %s", w.Code, w.Body)
+	}
+	p.storyErr = nil
+	h = New(p, proxy.New(), testCachePolicy)
+	if w := testRequest(h, "/stories/sample"); w.Code != http.StatusOK ||
+		!strings.Contains(w.Body.String(), `src="/proxy?ref=`) || strings.Contains(w.Body.String(), "Download photo") {
+		t.Fatalf("active story returned %d: %s", w.Code, w.Body)
+	}
+	p.timestamp = time.Now().Add(-25 * time.Hour)
+	h = New(p, proxy.New(), testCachePolicy)
+	if w := testRequest(h, "/sample"); strings.Contains(w.Body.String(), "View story") {
+		t.Fatal("profile advertises an expired story")
+	}
+}

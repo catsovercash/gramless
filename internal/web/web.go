@@ -41,6 +41,7 @@ type site struct {
 	older       *cache.Cache[instagram.PostPage]
 	posts       *cache.Cache[postView]
 	highlights  *cache.Cache[reelView]
+	stories     *cache.Cache[reelView]
 	cursorKey   [32]byte
 	cachePolicy CachePolicy
 	stalePolicy cache.StalePolicy
@@ -63,6 +64,7 @@ type mediaView struct {
 	Src, Poster, Alt, DownloadName string
 	Video                          bool
 	Slide, Prev, Next              int
+	ExpiresAt                      time.Time
 }
 
 type postView struct {
@@ -86,7 +88,8 @@ func New(provider instagram.Provider, media *proxy.Handler, policy CachePolicy) 
 	s := &site{
 		page: template.Must(template.New("page").Funcs(template.FuncMap{
 			"styleURL":    func() string { return styleURL },
-			"mediaURL":    func(raw string) string { return media.Reference(raw, false) },
+			"mediaURL":    media.ReferenceUntil,
+			"activeStory": func(timestamp time.Time) bool { return instagram.ActiveStory(timestamp, time.Now()) },
 			"previewURL":  func(raw string) string { return media.Reference(raw, true) },
 			"downloadURL": media.DownloadReference,
 			"count":       formatCount,
@@ -97,6 +100,7 @@ func New(provider instagram.Provider, media *proxy.Handler, policy CachePolicy) 
 		older:       cache.New[instagram.PostPage](policy.GridTTL, 512),
 		posts:       cache.New[postView](policy.PostTTL, 512),
 		highlights:  cache.New[reelView](policy.PostTTL, 128),
+		stories:     cache.New[reelView](time.Minute, 128),
 		cursorKey:   newCursorKey(),
 		cachePolicy: policy,
 		stalePolicy: cache.StalePolicy{
@@ -108,6 +112,7 @@ func New(provider instagram.Provider, media *proxy.Handler, policy CachePolicy) 
 	mux.HandleFunc("GET /{username}", s.profile)
 	mux.HandleFunc("GET /p/{shortcode}", s.post)
 	mux.HandleFunc("GET /stories/highlights/{id}", s.highlight)
+	mux.HandleFunc("GET /stories/{username}", s.story)
 	mux.Handle("GET /proxy", media)
 	mux.HandleFunc("GET /-/metrics", func(w http.ResponseWriter, r *http.Request) {
 		s.serveMetrics(w, media)
@@ -274,10 +279,43 @@ func (s *site) highlight(w http.ResponseWriter, r *http.Request) {
 	s.render(w, http.StatusOK, pageData{Title: view.Title, Reel: &view})
 }
 
+func (s *site) story(w http.ResponseWriter, r *http.Request) {
+	s.requests.Add(1)
+	username := strings.ToLower(r.PathValue("username"))
+	provider, ok := s.provider.(instagram.StoriesProvider)
+	if !ok || !instagram.ValidUsername(username) {
+		s.writeError(w, instagram.ErrNotFound)
+		return
+	}
+	view, err := s.stories.GetOrLoadFor(r.Context(), username, func(ctx context.Context) (reelView, time.Duration, error) {
+		reel, err := provider.GetStory(ctx, username)
+		if errors.Is(err, instagram.ErrStoryUnavailable) {
+			return reelView{}, missingTTL, err
+		}
+		if err != nil {
+			return reelView{}, 0, err
+		}
+		ttl := min(time.Minute, time.Until(reel.ExpiresAt))
+		if ttl <= 0 {
+			return reelView{}, 0, instagram.ErrStoryUnavailable
+		}
+		view, err := newReelView(reel, "Story")
+		return view, ttl, err
+	})
+	if err != nil {
+		s.writeError(w, err)
+		return
+	}
+	s.render(w, http.StatusOK, pageData{Title: view.Title, Reel: &view})
+}
+
 func newReelView(reel instagram.StoryReel, fallback string) (reelView, error) {
 	media := buildMediaViews(reel.Media, "")
 	if len(media) == 0 {
 		return reelView{}, instagram.ErrUpstream
+	}
+	for i := range media {
+		media[i].ExpiresAt = reel.ExpiresAt
 	}
 	title := strings.TrimSpace(reel.Title)
 	if title == "" {
@@ -315,6 +353,8 @@ func (s *site) writeError(w http.ResponseWriter, err error) {
 
 func (s *site) errorDetails(w http.ResponseWriter, err error) (status int, title, message string) {
 	switch {
+	case errors.Is(err, instagram.ErrStoryUnavailable):
+		return http.StatusNotFound, "Story unavailable", "Instagram did not make this story available to logged-out visitors."
 	case errors.Is(err, instagram.ErrNotFound):
 		return http.StatusNotFound, "Page not found", "This profile or post could not be found."
 	case errors.Is(err, instagram.ErrPrivate):

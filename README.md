@@ -6,7 +6,7 @@ A privacy-focused viewer for public Instagram profiles and posts. No account, tr
 | --- | --- |
 | <img src="docs/images/profile.png" width="320" alt="Illustrated profile preview with a three-column post grid"> | <img src="docs/images/post.png" width="320" alt="Illustrated post preview with a carousel arrow and slide counter"> |
 
-Enter a username or `@username` for a profile. For a post, enter `p/SHORTCODE` or paste its full Instagram link. You can download a photo or video from its post, including individual carousel items.
+Enter a username or `@username` for a profile. For a post, enter `p/SHORTCODE` or paste its full Instagram link. You can download a photo or video from its post, including individual carousel items. Profiles show public Highlights and active Story links when Instagram supplies them. Some Stories are unavailable to logged-out visitors.
 
 ## Run locally
 

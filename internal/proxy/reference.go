@@ -45,7 +45,12 @@ func newReferenceCipher() cipher.AEAD {
 
 // Reference issues a same-origin link for a URL obtained from the provider.
 func (h *Handler) Reference(raw string, preview bool) string {
-	return h.issueReference(raw, preview, "")
+	return h.issueReference(raw, preview, "", time.Time{})
+}
+
+// ReferenceUntil issues a playback link that may expire before the normal lifetime.
+func (h *Handler) ReferenceUntil(raw string, until time.Time) string {
+	return h.issueReference(raw, false, "", until)
 }
 
 // DownloadReference issues a same-origin attachment link with a filename stem.
@@ -53,14 +58,18 @@ func (h *Handler) DownloadReference(raw, name string) string {
 	if !downloadNamePattern.MatchString(name) {
 		return ""
 	}
-	return h.issueReference(raw, false, name)
+	return h.issueReference(raw, false, name, time.Time{})
 }
 
-func (h *Handler) issueReference(raw string, preview bool, downloadName string) string {
+func (h *Handler) issueReference(raw string, preview bool, downloadName string, until time.Time) string {
 	if !IsAllowedURL(raw) {
 		return ""
 	}
-	payload := binary.BigEndian.AppendUint64(nil, uint64(h.now().Add(referenceTTL).Unix()))
+	expires := h.now().Add(referenceTTL)
+	if !until.IsZero() && until.Before(expires) {
+		expires = until
+	}
+	payload := binary.BigEndian.AppendUint64(nil, uint64(expires.Unix()))
 	var mode byte
 	if preview {
 		mode = 1
