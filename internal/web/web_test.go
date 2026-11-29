@@ -378,6 +378,26 @@ func TestEmbeddedStylesAndProxyRoutes(t *testing.T) {
 	}
 }
 
+func TestHomepageLoadsEmbeddedFontsFromSameOrigin(t *testing.T) {
+	h := New(&fixtureProvider{}, proxy.New(), testCachePolicy)
+	w := testRequest(h, "/")
+	if !strings.Contains(w.Header().Get("Content-Security-Policy"), "font-src 'self'") {
+		t.Fatal("homepage policy must allow same-origin fonts")
+	}
+	css := testRequest(h, "/static/style.css").Body.String()
+	for _, name := range []string{"jetbrains-mono-nerd-regular.woff2", "jetbrains-mono-nerd-bold.woff2"} {
+		path := "/static/fonts/" + name
+		if !strings.Contains(css, "fonts/"+name) {
+			t.Errorf("stylesheet does not reference %s", name)
+		}
+		w := testRequest(h, path)
+		if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "font/woff2" ||
+			!strings.HasPrefix(w.Body.String(), "wOF2") {
+			t.Errorf("%s returned an invalid font response with status %d and type %q", path, w.Code, w.Header().Get("Content-Type"))
+		}
+	}
+}
+
 func TestOlderPostsLinkLoadsAndCachesOnePage(t *testing.T) {
 	provider := &pagingFixture{}
 	h := New(provider, proxy.New(), testCachePolicy)

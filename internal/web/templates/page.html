@@ -16,16 +16,11 @@
 {{if .Home}}
   <section class="lookup" aria-labelledby="home-title">
     <h1 id="home-title">Gramless</h1>
-    <p class="lede">Browse public Instagram profiles and posts.</p>
     <form action="/" method="get" role="search">
-      <label for="query">Username, post path, or Instagram link</label>
-      <div class="search-row">
-        <input type="search" id="query" name="q" value="{{.Query}}" placeholder="@username or instagram.com/p/…" aria-describedby="search-hint{{if .Message}} search-error{{end}}" {{if .Message}}aria-invalid="true" {{end}}required maxlength="2048" autocomplete="off" autocapitalize="none" spellcheck="false">
-        <button type="submit">Search</button>
-      </div>
-      <p class="muted hint" id="search-hint">Use <code>@username</code> for a profile or <code>p/SHORTCODE</code> for a post. You can also paste an Instagram link.</p>
+      <input type="search" id="query" name="q" value="{{.Query}}" placeholder="Username or Instagram link" aria-label="Instagram username, post path, or link" {{if .Message}}aria-describedby="search-error" aria-invalid="true" {{end}}required maxlength="2048" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="search">
       {{if .Message}}<p class="search-error" id="search-error" role="alert">{{.Message}}</p>{{end}}
     </form>
+    <p class="repo-link"><a href="https://github.com/catsovercash/gramless">GitHub</a></p>
   </section>
 {{else if .Profile}}
   {{with .Profile}}

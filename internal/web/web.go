@@ -5,7 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	_ "embed"
+	"embed"
 	"errors"
 	"fmt"
 	"html/template"
@@ -26,6 +26,9 @@ var pageHTML string
 
 //go:embed static/style.css
 var styleCSS []byte
+
+//go:embed static/fonts/*.woff2
+var fontFiles embed.FS
 
 var styleURL = fmt.Sprintf("/static/style.css?v=%x", sha256.Sum256(styleCSS))
 
@@ -104,8 +107,9 @@ func New(provider instagram.Provider, media *proxy.Handler, policy CachePolicy) 
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /static/style.css", serveStyle)
+	mux.HandleFunc("GET /static/fonts/{font}", serveFont)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'none'; style-src 'self'; img-src 'self'; media-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; media-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
@@ -308,6 +312,22 @@ func serveStyle(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/css; charset=utf-8")
 	w.Header().Set("Cache-Control", "public, max-age=3600")
 	http.ServeContent(w, r, "style.css", time.Time{}, bytes.NewReader(styleCSS))
+}
+
+func serveFont(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("font")
+	if strings.Contains(name, "/") {
+		http.NotFound(w, r)
+		return
+	}
+	font, err := fontFiles.ReadFile("static/fonts/" + name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "font/woff2")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(font))
 }
 
 func formatCount(value *int) string {
