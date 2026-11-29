@@ -1,0 +1,149 @@
+package cache
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+type waitingContext struct {
+	context.Context
+	waiting chan struct{}
+	once    sync.Once
+}
+
+func (c *waitingContext) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.waiting) })
+	return c.Context.Done()
+}
+
+func TestSharedLoadSurvivesCallerCancellation(t *testing.T) {
+	c := New[string](time.Minute, 2)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	canceled := make(chan error, 1)
+	var calls atomic.Int32
+	load := func(ctx context.Context) (string, error) {
+		if calls.Add(1) == 1 {
+			close(entered)
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-release:
+			return "shared", nil
+		}
+	}
+	go func() {
+		_, err := c.GetOrLoad(ctx, "key", load)
+		canceled <- err
+	}()
+	<-entered
+	other := &waitingContext{Context: context.Background(), waiting: make(chan struct{})}
+	loaded := make(chan string, 1)
+	go func() {
+		value, err := c.GetOrLoad(other, "key", load)
+		if err != nil {
+			t.Errorf("second caller returned %v", err)
+		}
+		loaded <- value
+	}()
+	<-other.waiting
+	cancel()
+	if err := <-canceled; !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled caller returned %v", err)
+	}
+	close(release)
+	if value := <-loaded; value != "shared" || calls.Load() != 1 {
+		t.Fatalf("second caller got %q after %d loads", value, calls.Load())
+	}
+}
+
+func TestSharedLoadStopsAfterLastCallerLeaves(t *testing.T) {
+	c := New[string](time.Minute, 2)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	entered := make(chan struct{})
+	stopped := make(chan error, 1)
+	waitError := make(chan error, 1)
+	go func() {
+		_, err := c.GetOrLoad(ctx, "key", func(loadCtx context.Context) (string, error) {
+			close(entered)
+			<-loadCtx.Done()
+			stopped <- loadCtx.Err()
+			return "", loadCtx.Err()
+		})
+		waitError <- err
+	}()
+	<-entered
+	cancel()
+	if err := <-waitError; !errors.Is(err, context.Canceled) {
+		t.Fatalf("caller returned %v, want canceled", err)
+	}
+	select {
+	case err := <-stopped:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("load returned %v, want canceled", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("abandoned load kept running")
+	}
+	if value, err := c.GetOrLoad(context.Background(), "key", func(context.Context) (string, error) {
+		return "new", nil
+	}); err != nil || value != "new" {
+		t.Fatalf("subsequent load got %q, %v", value, err)
+	}
+}
+
+func TestCacheExpiresAndEvictsEntries(t *testing.T) {
+	c := New[string](time.Minute, 2)
+	now := time.Unix(100, 0)
+	c.now = func() time.Time { return now }
+
+	c.Set("first", "one")
+	now = now.Add(time.Second)
+	c.Set("second", "two")
+	c.Set("third", "three")
+	if _, ok := c.Get("first"); ok {
+		t.Fatal("oldest entry survived eviction")
+	}
+	if value, ok := c.Get("second"); !ok || value != "two" {
+		t.Fatalf("Get(second) = %q, %v", value, ok)
+	}
+	now = now.Add(time.Minute)
+	if _, ok := c.Get("second"); ok {
+		t.Fatal("entry survived its TTL")
+	}
+}
+
+func TestCacheRetainsExplicitErrorOnlyUntilItsTTL(t *testing.T) {
+	c := New[string](time.Minute, 2)
+	now := time.Unix(100, 0)
+	c.now = func() time.Time { return now }
+	missing := errors.New("missing")
+	calls := 0
+	load := func(context.Context) (string, time.Duration, error) {
+		calls++
+		if calls == 1 {
+			return "", 30 * time.Second, missing
+		}
+		return "available", time.Minute, nil
+	}
+	for range 2 {
+		if _, err := c.GetOrLoadFor(context.Background(), "key", load); !errors.Is(err, missing) {
+			t.Fatalf("lookup returned %v, want cached missing error", err)
+		}
+	}
+	now = now.Add(30 * time.Second)
+	if value, err := c.GetOrLoadFor(context.Background(), "key", load); err != nil || value != "available" {
+		t.Fatalf("expired error: lookup got %q, %v", value, err)
+	}
+	if stats := c.Stats(); stats.Hits != 1 || stats.Loads != 2 || calls != 2 {
+		t.Fatalf("stats %+v, provider calls %d", stats, calls)
+	}
+}

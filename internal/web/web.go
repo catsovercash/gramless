@@ -1,0 +1,291 @@
+// Package web renders the Gramless interface with same-origin assets.
+package web
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	_ "embed"
+	"errors"
+	"fmt"
+	"html/template"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"gramless/internal/cache"
+	"gramless/internal/instagram"
+	"gramless/internal/proxy"
+)
+
+//go:embed templates/page.html
+var pageHTML string
+
+//go:embed static/style.css
+var styleCSS []byte
+
+var styleURL = fmt.Sprintf("/static/style.css?v=%x", sha256.Sum256(styleCSS))
+
+const missingTTL = 30 * time.Second
+
+var page = template.Must(template.New("page").Funcs(template.FuncMap{
+	"styleURL":   func() string { return styleURL },
+	"mediaURL":   proxy.URL,
+	"previewURL": proxy.PreviewURL,
+	"count":      formatCount,
+	"username":   instagram.ValidUsername,
+}).Parse(pageHTML))
+
+type site struct {
+	provider  instagram.Provider
+	profiles  *cache.Cache[instagram.Profile]
+	older     *cache.Cache[instagram.PostPage]
+	posts     *cache.Cache[postView]
+	cursorKey [32]byte
+	ttl       time.Duration
+	requests  atomic.Uint64
+	limited   atomic.Uint64
+}
+
+type pageData struct {
+	Title, Message, Query string
+	NextPageURL           string
+	ErrorTitle            string
+	Home, OlderPage       bool
+	Profile               *instagram.Profile
+	Post                  *instagram.Post
+	Media                 []mediaView
+}
+
+type mediaView struct {
+	Src, Poster, Alt  string
+	Video             bool
+	Slide, Prev, Next int
+}
+
+type postView struct {
+	post  instagram.Post
+	media []mediaView
+}
+
+func New(provider instagram.Provider, media http.Handler, ttl time.Duration) http.Handler {
+	s := &site{
+		provider:  provider,
+		profiles:  cache.New[instagram.Profile](ttl, 512),
+		older:     cache.New[instagram.PostPage](ttl, 512),
+		posts:     cache.New[postView](ttl, 512),
+		cursorKey: newCursorKey(),
+		ttl:       ttl,
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /", s.home)
+	mux.HandleFunc("GET /{username}", s.profile)
+	mux.HandleFunc("GET /p/{shortcode}", s.post)
+	mux.Handle("GET /proxy", media)
+	mux.HandleFunc("GET /-/metrics", func(w http.ResponseWriter, r *http.Request) {
+		s.serveMetrics(w, media)
+	})
+	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("GET /static/style.css", serveStyle)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'none'; style-src 'self'; img-src 'self'; media-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+		w.Header().Set("Cache-Control", "private, no-store")
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func (s *site) home(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/" {
+		s.writeError(w, instagram.ErrNotFound)
+		return
+	}
+	if query := r.URL.Query().Get("q"); strings.TrimSpace(query) != "" {
+		if location := searchPath(query); location != "" {
+			http.Redirect(w, r, location, http.StatusSeeOther)
+			return
+		}
+		render(w, http.StatusBadRequest, pageData{
+			Home: true, Query: query, Message: "Enter an Instagram username, post URL, or shortcode.",
+		})
+		return
+	}
+	render(w, http.StatusOK, pageData{Home: true})
+}
+
+func (s *site) profile(w http.ResponseWriter, r *http.Request) {
+	s.requests.Add(1)
+	username := strings.ToLower(r.PathValue("username"))
+	if !instagram.ValidUsername(username) {
+		s.writeError(w, instagram.ErrNotFound)
+		return
+	}
+	var after string
+	if token := r.URL.Query().Get("after"); token != "" {
+		after = s.readCursor(username, token)
+		if after == "" {
+			render(w, http.StatusBadRequest, pageData{Title: "Invalid page", Message: "Open the profile and select Next page."})
+			return
+		}
+		if r.Method == http.MethodHead {
+			w.Header().Set("Allow", "GET")
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+	}
+	profile, err := getMetadata(r.Context(), s.profiles, username, s.ttl, func(ctx context.Context) (instagram.Profile, error) {
+		return s.provider.GetProfile(ctx, username)
+	})
+	if err != nil {
+		s.writeError(w, err)
+		return
+	}
+	pager, canPage := s.provider.(instagram.ProfilePostsProvider)
+	data := pageData{Title: "@" + profile.Username, Profile: &profile}
+	status := http.StatusOK
+	next := profile.NextCursor
+	if after != "" {
+		data.OlderPage = true
+		next = ""
+		if !canPage {
+			status, data.ErrorTitle, data.Message = s.errorDetails(w, instagram.ErrNotFound)
+		} else {
+			key := username + ":" + after
+			batch, err := s.older.GetOrLoad(r.Context(), key, func(ctx context.Context) (instagram.PostPage, error) {
+				return pager.GetProfilePosts(ctx, profile, after)
+			})
+			if err != nil {
+				status, data.ErrorTitle, data.Message = s.errorDetails(w, err)
+			} else {
+				profile.Posts, next = batch.Posts, batch.NextCursor
+			}
+		}
+	}
+	if canPage && next != after && instagram.ValidCursor(next) {
+		token := s.signCursor(username, next) + "." + next
+		data.NextPageURL = "/" + username + "?after=" + url.QueryEscape(token) + "#posts"
+	}
+	render(w, status, data)
+}
+
+func (s *site) post(w http.ResponseWriter, r *http.Request) {
+	s.requests.Add(1)
+	shortcode := r.PathValue("shortcode")
+	if !instagram.ValidShortcode(shortcode) {
+		s.writeError(w, instagram.ErrNotFound)
+		return
+	}
+	view, err := getMetadata(r.Context(), s.posts, shortcode, s.ttl, func(ctx context.Context) (postView, error) {
+		return s.loadPost(ctx, shortcode)
+	})
+	if err != nil {
+		s.writeError(w, err)
+		return
+	}
+	render(w, http.StatusOK, pageData{Title: "Post " + shortcode, Post: &view.post, Media: view.media})
+}
+
+func (s *site) loadPost(ctx context.Context, shortcode string) (postView, error) {
+	post, err := s.provider.GetPost(ctx, shortcode)
+	if err != nil {
+		return postView{}, err
+	}
+	var media []mediaView
+	for _, item := range post.Media {
+		if src := proxy.URL(item.URL); src != "" {
+			media = append(media, mediaView{Src: src, Poster: proxy.URL(item.PosterURL), Alt: item.Alt, Video: item.Video})
+		}
+	}
+	if len(media) == 0 {
+		return postView{}, instagram.ErrUpstream
+	}
+	if len(media) > 1 {
+		for i := range media {
+			media[i].Slide = i + 1
+			media[i].Prev = i
+			if i+1 < len(media) {
+				media[i].Next = i + 2
+			}
+		}
+	}
+	return postView{post: post, media: media}, nil
+}
+
+func getMetadata[T any](ctx context.Context, store *cache.Cache[T], key string, ttl time.Duration, load func(context.Context) (T, error)) (T, error) {
+	return store.GetOrLoadFor(ctx, key, func(ctx context.Context) (T, time.Duration, error) {
+		value, err := load(ctx)
+		switch {
+		case err == nil:
+			return value, ttl, nil
+		case errors.Is(err, instagram.ErrNotFound):
+			return value, missingTTL, err
+		default:
+			return value, 0, err
+		}
+	})
+}
+
+func (s *site) writeError(w http.ResponseWriter, err error) {
+	status, title, message := s.errorDetails(w, err)
+	render(w, status, pageData{Title: title, Message: message})
+}
+
+func (s *site) errorDetails(w http.ResponseWriter, err error) (status int, title, message string) {
+	switch {
+	case errors.Is(err, instagram.ErrNotFound):
+		return http.StatusNotFound, "Page not found", "This profile or post could not be found."
+	case errors.Is(err, instagram.ErrPrivate):
+		return http.StatusForbidden, "Private or restricted content", "This profile or post is unavailable to logged-out visitors."
+	case errors.Is(err, instagram.ErrRateLimited):
+		s.limited.Add(1)
+		var limited *instagram.RateLimitError
+		if errors.As(err, &limited) {
+			retryAt := limited.RetryAt.UTC()
+			if retryAt.Nanosecond() != 0 {
+				retryAt = retryAt.Truncate(time.Second).Add(time.Second)
+			}
+			w.Header().Set("Retry-After", retryAt.Format(http.TimeFormat))
+		}
+		return http.StatusTooManyRequests, "Instagram rate limit reached", "Please try again later."
+	case errors.Is(err, instagram.ErrBusy):
+		w.Header().Set("Retry-After", "2")
+		return http.StatusServiceUnavailable, "Gramless is busy", "The instance is handling several lookups. Try again shortly."
+	default:
+		return http.StatusBadGateway, "Instagram unavailable", "Instagram did not return public content. Try again later."
+	}
+}
+
+func render(w http.ResponseWriter, status int, data pageData) {
+	var output bytes.Buffer
+	if err := page.Execute(&output, data); err != nil {
+		http.Error(w, "Unable to render this page.", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = output.WriteTo(w)
+}
+
+func serveStyle(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	http.ServeContent(w, r, "style.css", time.Time{}, bytes.NewReader(styleCSS))
+}
+
+func formatCount(value *int) string {
+	if value == nil {
+		return "—"
+	}
+	s := strconv.Itoa(*value)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
+}

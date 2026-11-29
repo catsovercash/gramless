@@ -1,0 +1,83 @@
+// Package instagram exposes public profile and post data independently of its source.
+package instagram
+
+import (
+	"context"
+	"errors"
+	"regexp"
+	"strings"
+	"time"
+)
+
+var (
+	ErrNotFound    = errors.New("Instagram content not found")
+	ErrPrivate     = errors.New("Instagram content is private or restricted")
+	ErrRateLimited = errors.New("Instagram rate limit reached")
+	ErrBusy        = errors.New("Instagram request queue is full")
+	ErrUpstream    = errors.New("Instagram returned an unavailable or unexpected response")
+)
+
+// RateLimitError reports when this instance can resume upstream requests.
+type RateLimitError struct {
+	RetryAt time.Time
+}
+
+func (e *RateLimitError) Error() string { return ErrRateLimited.Error() }
+func (e *RateLimitError) Unwrap() error { return ErrRateLimited }
+
+// Provider supplies publicly visible data. Counts are nil when unavailable.
+// Implementations should return the sentinel errors above where applicable.
+type Provider interface {
+	GetProfile(ctx context.Context, username string) (Profile, error)
+	GetPost(ctx context.Context, shortcode string) (Post, error)
+}
+
+// ProfilePostsProvider optionally supplies older batches for profiles with a NextCursor.
+type ProfilePostsProvider interface {
+	GetProfilePosts(ctx context.Context, profile Profile, after string) (PostPage, error)
+}
+
+type Profile struct {
+	Username, DisplayName, Bio, AvatarURL    string
+	PostCount, FollowerCount, FollowingCount *int
+	Posts                                    []PostPreview
+	NextCursor                               string
+	pagination                               profilePagination
+}
+
+type PostPage struct {
+	Posts      []PostPreview
+	NextCursor string
+}
+
+type PostPreview struct {
+	Shortcode, ThumbnailURL, Alt string
+	Video, Carousel              bool
+}
+
+type Post struct {
+	Shortcode, Author, Caption string
+	Timestamp                  time.Time
+	LikeCount, CommentCount    *int
+	Media                      []Media
+}
+
+type Media struct {
+	URL, PosterURL, Alt string
+	Video               bool
+}
+
+var (
+	usernamePattern  = regexp.MustCompile(`^[A-Za-z0-9_](?:[A-Za-z0-9_.]{0,28}[A-Za-z0-9_])?$`)
+	shortcodePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
+)
+
+func ValidUsername(s string) bool { return usernamePattern.MatchString(s) }
+
+// ValidShortcode reports whether s is safe to use as a shortcode path segment.
+func ValidShortcode(s string) bool { return shortcodePattern.MatchString(s) }
+
+// ValidCursor bounds opaque pagination cursors before using them in links or requests.
+func ValidCursor(s string) bool {
+	return len(s) > 0 && len(s) <= 2048 && !strings.ContainsAny(s, "\x00\r\n")
+}

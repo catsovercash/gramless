@@ -1,0 +1,23 @@
+# Local binaries and test output
+/gramless
+/server
+/bin/
+/dist/
+*.exe
+*.test
+*.prof
+/coverage.out
+
+# Local settings and credentials
+.env
+.env.*
+!.env.example
+.envrc
+*.key
+*.pem
+/.aws/
+/.agents/
+/.codex/
+
+.DS_Store
+/gramless-initial.bundle

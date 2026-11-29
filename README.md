@@ -1,0 +1,31 @@
+# Gramless
+
+A privacy-focused viewer for public Instagram profiles and posts. No account, tracking, JavaScript, or ads. Gramless proxies photos and videos so your browser only connects to the instance.
+
+| Profile preview | Carousel preview |
+| --- | --- |
+| <img src="docs/images/profile.png" width="320" alt="Illustrated profile preview with a three-column post grid"> | <img src="docs/images/post.png" width="320" alt="Illustrated post preview with a carousel arrow and slide counter"> |
+
+## Run locally
+
+### From source
+
+Requires Go 1.22 or newer.
+
+```sh
+go run ./cmd/server
+```
+
+For a standalone binary, run `go build -o gramless ./cmd/server`, then `./gramless`.
+
+### Docker
+
+```sh
+docker compose up -d --build
+```
+
+Open [localhost:8080](http://localhost:8080).
+
+[Public instances](INSTANCES.md) · [Setup and configuration](docs/setup.md)
+
+Licensed under the [MIT License](LICENSE).

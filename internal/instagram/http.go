@@ -1,0 +1,224 @@
+package instagram
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"gramless/internal/cache"
+)
+
+const (
+	origin           = "https://www.instagram.com"
+	defaultUserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"
+	maxPageBytes     = 8 << 20
+)
+
+// HTTPProvider reads the data that Instagram embeds in its public web pages.
+type HTTPProvider struct {
+	client    http.Client
+	userAgent string
+	bootstrap *cache.Cache[anonymousTokens]
+	throttle  *requestThrottle
+	requests  atomic.Uint64
+	limited   atomic.Uint64
+}
+
+type FetchStats struct {
+	UpstreamRequests    uint64 `json:"upstream_requests"`
+	UpstreamRateLimited uint64 `json:"upstream_429"`
+}
+
+func (h *HTTPProvider) Stats() FetchStats {
+	return FetchStats{UpstreamRequests: h.requests.Load(), UpstreamRateLimited: h.limited.Load()}
+}
+
+type observedTransport struct {
+	transport http.RoundTripper
+	provider  *HTTPProvider
+}
+
+func (t observedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	t.provider.requests.Add(1)
+	resp, err := t.transport.RoundTrip(req)
+	if resp != nil && resp.StatusCode == http.StatusTooManyRequests {
+		t.provider.limited.Add(1)
+	}
+	return resp, err
+}
+
+var _ Provider = (*HTTPProvider)(nil)
+var _ ProfilePostsProvider = (*HTTPProvider)(nil)
+
+func NewHTTPProvider(client *http.Client, userAgent string) *HTTPProvider {
+	c := *client
+	c.Jar = nil
+	if c.Timeout == 0 {
+		c.Timeout = 12 * time.Second
+	}
+	c.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+		if len(via) >= 3 || r.URL.Scheme != "https" || r.URL.Host != "www.instagram.com" ||
+			r.URL.User != nil || r.URL.RawQuery != "" {
+			return http.ErrUseLastResponse
+		}
+		// A post can redirect to the canonical reel or TV path for its shortcode.
+		original := strings.Split(strings.Trim(via[0].URL.Path, "/"), "/")
+		next := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+		if len(original) == 2 && original[0] == "p" && len(next) == 2 &&
+			(next[0] == "p" || next[0] == "reel" || next[0] == "tv") && original[1] == next[1] {
+			return nil
+		}
+		return http.ErrUseLastResponse
+	}
+	if userAgent == "" {
+		userAgent = defaultUserAgent
+	}
+	h := &HTTPProvider{
+		userAgent: userAgent,
+		bootstrap: cache.New[anonymousTokens](5*time.Minute, 1),
+		throttle:  newRequestThrottle(),
+	}
+	if c.Transport == nil {
+		c.Transport = http.DefaultTransport
+	}
+	c.Transport = observedTransport{transport: c.Transport, provider: h}
+	h.client = c
+	return h
+}
+
+func (h *HTTPProvider) GetProfile(ctx context.Context, username string) (Profile, error) {
+	if !ValidUsername(username) {
+		return Profile{}, ErrNotFound
+	}
+	username = strings.ToLower(username)
+	body, headers, err := h.fetchPage(ctx, "/"+username+"/")
+	if err != nil {
+		return Profile{}, err
+	}
+	fields := make(map[string]json.RawMessage)
+	missing := false
+	for _, result := range pageFields(body, "xig_user_by_username") {
+		if string(result.value) == "null" {
+			missing = missing || !result.hasErrors
+			continue
+		}
+		var fragment struct {
+			Username  string
+			IsPrivate bool `json:"is_private"`
+		}
+		if json.Unmarshal(result.value, &fragment) != nil || (fragment.Username != "" && !strings.EqualFold(fragment.Username, username)) {
+			continue
+		}
+		if fragment.IsPrivate {
+			return Profile{}, ErrPrivate
+		}
+		// Details and timeline queries can both specify the username.
+		var fragmentFields map[string]json.RawMessage
+		if err := json.Unmarshal(result.value, &fragmentFields); err != nil {
+			continue
+		}
+		for key, value := range fragmentFields {
+			if string(value) != "null" {
+				fields[key] = value
+			}
+		}
+	}
+	var data profileData
+	merged, err := json.Marshal(fields)
+	if err != nil || json.Unmarshal(merged, &data) != nil {
+		return Profile{}, ErrUpstream
+	}
+	if data.Username == "" {
+		if missing {
+			return Profile{}, ErrNotFound
+		}
+		return Profile{}, ErrUpstream
+	}
+	if count := data.count(); data.Timeline == nil && count != nil && *count > 0 {
+		return Profile{}, ErrUpstream
+	}
+	profile := data.profile()
+	if profile.NextCursor != "" {
+		profile.pagination.tokens = readAnonymousTokens(body, headers)
+	}
+	return profile, nil
+}
+
+func (h *HTTPProvider) GetPost(ctx context.Context, shortcode string) (Post, error) {
+	if !ValidShortcode(shortcode) {
+		return Post{}, ErrNotFound
+	}
+	body, _, err := h.fetchPage(ctx, "/p/"+shortcode+"/")
+	if err != nil {
+		return Post{}, err
+	}
+	gated := false
+	for _, result := range pageFields(body, "xig_polaris_media") {
+		var response struct {
+			LoggedOut json.RawMessage `json:"if_not_gated_logged_out"`
+		}
+		if json.Unmarshal(result.value, &response) != nil {
+			continue
+		}
+		if string(response.LoggedOut) == "null" {
+			gated = gated || !result.hasErrors
+			continue
+		}
+		var data mediaData
+		if json.Unmarshal(response.LoggedOut, &data) == nil && (data.Code == "" || data.Code == shortcode) {
+			if post, ok := data.post(shortcode); ok {
+				return post, nil
+			}
+		}
+	}
+	if gated {
+		return Post{}, ErrPrivate
+	}
+	return Post{}, ErrUpstream
+}
+
+func (h *HTTPProvider) fetchPage(ctx context.Context, path string) ([]byte, http.Header, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+path, nil)
+	if err != nil {
+		return nil, nil, ErrUpstream
+	}
+	req.Header.Set("Accept", "text/html,application/xhtml+xml")
+	req.Header.Set("Sec-Fetch-Dest", "document")
+	req.Header.Set("Sec-Fetch-Mode", "navigate")
+	req.Header.Set("Sec-Fetch-Site", "none")
+	return h.fetch(req)
+}
+
+func (h *HTTPProvider) fetch(req *http.Request) ([]byte, http.Header, error) {
+	release, err := h.throttle.acquire(req.Context())
+	if err != nil {
+		return nil, nil, err
+	}
+	defer release()
+
+	req.Header.Set("User-Agent", h.userAgent)
+	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
+	resp, err := h.client.Do(req)
+	if err != nil {
+		return nil, nil, ErrUpstream
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound, http.StatusGone:
+		return nil, nil, ErrNotFound
+	case http.StatusTooManyRequests:
+		return nil, nil, h.throttle.pause(resp.Header.Get("Retry-After"))
+	default:
+		return nil, nil, ErrUpstream
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxPageBytes+1))
+	if err != nil || len(body) > maxPageBytes {
+		return nil, nil, ErrUpstream
+	}
+	return body, resp.Header, nil
+}

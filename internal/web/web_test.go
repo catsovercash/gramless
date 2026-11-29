@@ -1,0 +1,426 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"html"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"gramless/internal/cache"
+	"gramless/internal/instagram"
+	"gramless/internal/proxy"
+)
+
+type transportFunc func(*http.Request) (*http.Response, error)
+
+func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestMetricsDistinguishesUpstreamLimitsFromCooldownResponses(t *testing.T) {
+	provider := instagram.NewHTTPProvider(&http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/limited/" {
+			return &http.Response{
+				StatusCode: 429, Header: http.Header{"Retry-After": {"30"}}, Body: http.NoBody,
+			}, nil
+		}
+		if r.URL.Path != "/sample/" {
+			t.Errorf("unexpected upstream lookup %s", r.URL.Path)
+		}
+		body := `<script type="application/json">{"data":{"xig_user_by_username":{"username":"sample"}}}</script>`
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}, "")
+	h := New(provider, proxy.New(), time.Minute)
+	for _, request := range []struct {
+		path   string
+		status int
+	}{
+		{"/sample", 200}, {"/sample", 200}, {"/limited", 429}, {"/other", 429},
+		{"/proxy?url=https%3A%2F%2Fexample.test%2Fimage.jpg", 400},
+	} {
+		if got := testRequest(h, request.path).Code; got != request.status {
+			t.Fatalf("%s returned %d, want %d", request.path, got, request.status)
+		}
+	}
+	w := testRequest(h, "/-/metrics")
+	if w.Code != 200 || !strings.Contains(w.Header().Get("Content-Type"), "application/json") {
+		t.Fatalf("metrics: status %d, headers %v, body %s", w.Code, w.Header(), w.Body)
+	}
+	var result struct {
+		Metadata struct {
+			Requests         uint64
+			UpstreamRequests uint64      `json:"upstream_requests"`
+			Upstream429      uint64      `json:"upstream_429"`
+			Response429      uint64      `json:"response_429"`
+			ProfileCache     cache.Stats `json:"profile_cache"`
+		}
+		Media struct {
+			Requests uint64
+		}
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	m := result.Metadata
+	if m.Requests != 4 || m.UpstreamRequests != 2 || m.Upstream429 != 1 || m.Response429 != 2 ||
+		m.ProfileCache.Hits != 1 || result.Media.Requests != 1 {
+		t.Fatalf("unexpected counters %+v", result)
+	}
+	if strings.Contains(w.Body.String(), "sample") || strings.Contains(w.Body.String(), "example.test") {
+		t.Fatalf("metrics contains an individual request: %s", w.Body)
+	}
+}
+
+func TestBrieflyCachesConfirmedMisses(t *testing.T) {
+	for _, c := range []struct {
+		err    error
+		first  int
+		second int
+		calls  int
+	}{
+		{instagram.ErrNotFound, 404, 404, 1},
+		{instagram.ErrUpstream, 502, 200, 2},
+		{instagram.ErrRateLimited, 429, 200, 2},
+		{instagram.ErrPrivate, 403, 200, 2},
+	} {
+		t.Run(c.err.Error(), func(t *testing.T) {
+			p := &fixtureProvider{err: c.err}
+			h := New(p, http.NotFoundHandler(), time.Minute)
+			if w := testRequest(h, "/sample"); w.Code != c.first {
+				t.Fatalf("first lookup status %d, want %d", w.Code, c.first)
+			}
+			p.err = nil
+			if w := testRequest(h, "/sample"); w.Code != c.second || p.profileCalls != c.calls {
+				t.Fatalf("second lookup status %d, calls %d, want %d/%d", w.Code, p.profileCalls, c.second, c.calls)
+			}
+		})
+	}
+}
+
+type fixtureProvider struct {
+	err          error
+	profileCalls int
+	postMedia    []instagram.Media
+}
+
+type blockingProfileProvider struct {
+	fixtureProvider
+	started chan struct{}
+	release chan struct{}
+	calls   atomic.Int32
+}
+
+func (p *blockingProfileProvider) GetProfile(ctx context.Context, username string) (instagram.Profile, error) {
+	if p.calls.Add(1) == 1 {
+		close(p.started)
+	}
+	select {
+	case <-p.release:
+		return instagram.Profile{Username: username}, nil
+	case <-ctx.Done():
+		return instagram.Profile{}, ctx.Err()
+	}
+}
+
+type observedContext struct {
+	context.Context
+	waiting chan struct{}
+	once    sync.Once
+}
+
+func (c *observedContext) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.waiting) })
+	return c.Context.Done()
+}
+
+func TestTwoVisitorsShareColdProfileFetch(t *testing.T) {
+	provider := &blockingProfileProvider{started: make(chan struct{}), release: make(chan struct{})}
+	h := New(provider, http.NotFoundHandler(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var unblock sync.Once
+	release := func() { unblock.Do(func() { close(provider.release) }) }
+	defer release()
+
+	statuses := make(chan int, 2)
+	send := func(ctx context.Context, path string) {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil).WithContext(ctx))
+		statuses <- w.Code
+	}
+	go send(ctx, "/sample")
+	select {
+	case <-provider.started:
+	case <-ctx.Done():
+		t.Fatal("first request did not reach the provider")
+	}
+	second := &observedContext{Context: ctx, waiting: make(chan struct{})}
+	go send(second, "/SAMPLE")
+	select {
+	case <-second.waiting:
+	case <-ctx.Done():
+		t.Fatal("second request did not wait for a result")
+	}
+	release()
+	for i := 0; i < 2; i++ {
+		select {
+		case status := <-statuses:
+			if status != http.StatusOK {
+				t.Errorf("request got status %d, want 200", status)
+			}
+		case <-ctx.Done():
+			t.Fatal("request did not finish")
+		}
+	}
+	if got := provider.calls.Load(); got != 1 {
+		t.Fatalf("two visitors triggered %d upstream requests, want one", got)
+	}
+}
+
+type pagingFixture struct {
+	fixtureProvider
+	pageCalls int
+	pageError error
+}
+
+func (p *pagingFixture) GetProfile(ctx context.Context, username string) (instagram.Profile, error) {
+	profile, err := p.fixtureProvider.GetProfile(ctx, username)
+	profile.NextCursor = "next+/="
+	return profile, err
+}
+
+func (p *pagingFixture) GetProfilePosts(_ context.Context, profile instagram.Profile, after string) (instagram.PostPage, error) {
+	p.pageCalls++
+	if profile.Username != "sample" || len(profile.Posts) != 1 {
+		return instagram.PostPage{}, instagram.ErrNotFound
+	}
+	switch after {
+	case "next+/=":
+		return instagram.PostPage{
+			Posts:      []instagram.PostPreview{{Shortcode: "OlderPost12", ThumbnailURL: "https://a.cdninstagram.com/older.jpg"}},
+			NextCursor: "last=/+",
+		}, p.pageError
+	case "last=/+":
+		return instagram.PostPage{Posts: []instagram.PostPreview{{Shortcode: "LastPost123"}}}, p.pageError
+	default:
+		return instagram.PostPage{}, instagram.ErrNotFound
+	}
+}
+
+func (p *fixtureProvider) GetProfile(context.Context, string) (instagram.Profile, error) {
+	p.profileCalls++
+	count := 12
+	return instagram.Profile{
+		Username: "sample", DisplayName: "Sample", Bio: "<script>x</script>",
+		AvatarURL: "https://a.cdninstagram.com/avatar.jpg", PostCount: &count,
+		Posts: []instagram.PostPreview{{Shortcode: "AbCdEf12345", ThumbnailURL: "https://a.cdninstagram.com/thumb.jpg"}},
+	}, p.err
+}
+
+func (p *fixtureProvider) GetPost(context.Context, string) (instagram.Post, error) {
+	media := p.postMedia
+	if media == nil {
+		media = []instagram.Media{{URL: "https://a.cdninstagram.com/image.jpg"}, {URL: "https://a.fbcdn.net/video.mp4", Video: true}}
+	}
+	return instagram.Post{
+		Shortcode: "AbCdEf12345", Author: "sample", Caption: "Hello", Timestamp: time.Unix(1700000000, 0),
+		Media: media,
+	}, p.err
+}
+
+func testRequest(h http.Handler, path string) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+	return w
+}
+
+func olderPostsLink(t *testing.T, w *httptest.ResponseRecorder) string {
+	t.Helper()
+	match := regexp.MustCompile(`rel="next" href="([^"]+)"`).FindStringSubmatch(w.Body.String())
+	if len(match) != 2 {
+		t.Fatalf("no older posts link in status %d, body %s", w.Code, w.Body)
+	}
+	link := html.UnescapeString(match[1])
+	path, ok := strings.CutSuffix(link, "#posts")
+	if !ok {
+		t.Fatalf("older posts link does not focus the grid: %s", link)
+	}
+	return path
+}
+
+func TestSearchRedirectsToLocalRoutes(t *testing.T) {
+	h := New(&fixtureProvider{}, http.NotFoundHandler(), time.Minute)
+	for input, want := range map[string]string{
+		"sample": "/sample", "@Sample": "/sample", "AbCdEf12345": "/p/AbCdEf12345",
+		"p/abcdefghijk": "/p/abcdefghijk",
+		"https://www.instagram.com/sample/reel/AbCdEf12345/?igsh=tracker": "/p/AbCdEf12345",
+	} {
+		w := testRequest(h, "/?q="+url.QueryEscape(input))
+		if w.Code != 303 || w.Header().Get("Location") != want {
+			t.Errorf("search %q = %d %q, want 303 %q", input, w.Code, w.Header().Get("Location"), want)
+		}
+	}
+	if w := testRequest(h, "/?q="+url.QueryEscape("https://example.test/p/AbCdEf12345/")); w.Code != 400 {
+		t.Fatalf("external URL: status %d", w.Code)
+	}
+}
+
+func TestRendersLocalMediaAndCachesProfiles(t *testing.T) {
+	provider := &fixtureProvider{}
+	h := New(provider, http.NotFoundHandler(), time.Minute)
+	for path, fragments := range map[string][]string{
+		"/sample":        {`href="/p/AbCdEf12345"`, `/proxy?url=`, `&amp;preview=1`, `&lt;script&gt;x&lt;/script&gt;`},
+		"/SAMPLE":        {`@sample`, `/proxy?url=`},
+		"/p/AbCdEf12345": {`<video controls`, `/proxy?url=`, `datetime="2023-11-14T22:13:20Z"`, "Hello"},
+		"/":              {`<input`, `href="/static/style.css?v=`},
+	} {
+		w := testRequest(h, path)
+		if w.Code != 200 || strings.Contains(w.Body.String(), "<script") ||
+			strings.Contains(w.Body.String(), `src="https://`) ||
+			!strings.Contains(w.Header().Get("Content-Security-Policy"), "script-src 'none'") {
+			t.Fatalf("%s: %d %v %s", path, w.Code, w.Header(), w.Body)
+		}
+		for _, fragment := range fragments {
+			if !strings.Contains(w.Body.String(), fragment) {
+				t.Errorf("%s missing %q", path, fragment)
+			}
+		}
+	}
+	if provider.profileCalls != 1 {
+		t.Fatalf("profile calls = %d", provider.profileCalls)
+	}
+}
+
+func TestPostCarouselArrowsTargetHiddenMarkers(t *testing.T) {
+	h := New(&fixtureProvider{}, http.NotFoundHandler(), time.Minute)
+	w := testRequest(h, "/p/AbCdEf12345")
+	body := w.Body.String()
+	for _, fragment := range []string{
+		`aria-label="Post carousel"`, `<span class="slide-target" id="slide-1" hidden></span>`,
+		`<span class="slide-target" id="slide-2" hidden></span>`,
+		`href="#slide-2" aria-label="Next slide"`, `href="#slide-1" aria-label="Previous slide"`,
+		"1 / 2", "2 / 2", `<video controls playsinline preload="none"`,
+	} {
+		if w.Code != 200 || !strings.Contains(body, fragment) {
+			t.Errorf("carousel response %d is missing %q", w.Code, fragment)
+		}
+	}
+	if strings.Count(body, `class="carousel-slide"`) != 2 || strings.Contains(body, "<script") {
+		t.Fatalf("unexpected carousel markup: %s", body)
+	}
+	if strings.Contains(body, "preview=1") {
+		t.Fatal("post viewer media uses the thumbnail cache path")
+	}
+	if strings.Contains(body, `class="carousel-slide" id="slide-`) {
+		t.Fatal("a visible slide is a fragment target and can move the page")
+	}
+}
+
+func TestSingleMediaPostHasNoCarouselControls(t *testing.T) {
+	h := New(&fixtureProvider{postMedia: []instagram.Media{{URL: "https://a.fbcdn.net/video.mp4", Video: true}}}, http.NotFoundHandler(), time.Minute)
+	w := testRequest(h, "/p/AbCdEf12345")
+	body := w.Body.String()
+	if w.Code != 200 || !strings.Contains(body, `<video controls playsinline preload="metadata"`) ||
+		strings.Contains(body, `aria-label="Post carousel"`) || strings.Contains(body, "Next slide") {
+		t.Fatalf("single media post: status %d, body %s", w.Code, body)
+	}
+}
+
+func TestUpstreamErrorsRenderStatusPages(t *testing.T) {
+	for err, status := range map[error]int{
+		instagram.ErrNotFound: 404, instagram.ErrPrivate: 403, instagram.ErrRateLimited: 429, instagram.ErrUpstream: 502,
+	} {
+		w := testRequest(New(&fixtureProvider{err: err}, http.NotFoundHandler(), time.Minute), "/sample")
+		if w.Code != status || !strings.Contains(w.Body.String(), `<h1 id="error-title">`) {
+			t.Errorf("provider error %s = %d %s", err, w.Code, w.Body)
+		}
+	}
+}
+
+func TestEmbeddedStylesAndProxyRoutes(t *testing.T) {
+	h := New(&fixtureProvider{}, proxy.New(), time.Minute)
+	w := testRequest(h, "/static/style.css")
+	if w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/css") ||
+		!strings.Contains(w.Body.String(), "#0e0e0e") {
+		t.Fatalf("embedded stylesheet: status %d, headers %v", w.Code, w.Header())
+	}
+	if w := testRequest(h, "/proxy?url=https%3A%2F%2Fexample.test%2Fphoto.jpg"); w.Code != 400 {
+		t.Fatalf("media proxy rejected upstream with status %d, want 400", w.Code)
+	}
+	if w := testRequest(h, "/unknown/path"); w.Code != 404 {
+		t.Fatalf("unknown route status = %d, want 404", w.Code)
+	}
+}
+
+func TestOlderPostsLinkLoadsAndCachesOnePage(t *testing.T) {
+	provider := &pagingFixture{}
+	h := New(provider, http.NotFoundHandler(), time.Minute)
+
+	first := testRequest(h, "/sample")
+	if first.Code != 200 || provider.pageCalls != 0 || !strings.Contains(first.Body.String(), ">Next page</a>") {
+		t.Fatalf("initial profile: status %d, paging calls %d, body %s", first.Code, provider.pageCalls, first.Body)
+	}
+	olderPath := olderPostsLink(t, first)
+	var lastPath string
+	for _, path := range []string{olderPath, strings.Replace(olderPath, "/sample?", "/SAMPLE?", 1)} {
+		older := testRequest(h, path)
+		body := older.Body.String()
+		if older.Code != 200 || !strings.Contains(body, `href="/p/OlderPost12"`) ||
+			!strings.Contains(body, ">Next page</a>") ||
+			strings.Contains(body, `href="/sample#posts"`) ||
+			strings.Contains(body, "Newest posts") ||
+			strings.Contains(body, `href="/p/AbCdEf12345"`) || strings.Contains(body, "<script") {
+			t.Fatalf("older profile: status %d, body %s", older.Code, body)
+		}
+		lastPath = olderPostsLink(t, older)
+	}
+	if provider.profileCalls != 1 || provider.pageCalls != 1 {
+		t.Fatalf("upstream calls: %d profiles, %d older pages", provider.profileCalls, provider.pageCalls)
+	}
+	last := testRequest(h, lastPath)
+	if last.Code != 200 || provider.pageCalls != 2 || !strings.Contains(last.Body.String(), `href="/p/LastPost123"`) ||
+		strings.Contains(last.Body.String(), `rel="next"`) {
+		t.Fatalf("last batch: status %d, paging calls %d, body %s", last.Code, provider.pageCalls, last.Body)
+	}
+}
+
+func TestOlderPostsRateLimitPreservesProfile(t *testing.T) {
+	retryAt := time.Now().UTC().Truncate(time.Second).Add(time.Minute + time.Millisecond)
+	wantHeader := retryAt.Truncate(time.Second).Add(time.Second).Format(http.TimeFormat)
+	provider := &pagingFixture{pageError: &instagram.RateLimitError{RetryAt: retryAt}}
+	h := New(provider, http.NotFoundHandler(), time.Minute)
+	olderPath := olderPostsLink(t, testRequest(h, "/sample"))
+	w := testRequest(h, olderPath)
+	if w.Code != 429 || !strings.Contains(w.Body.String(), "Instagram rate limit reached") ||
+		w.Header().Get("Retry-After") != wantHeader ||
+		!strings.Contains(w.Body.String(), "@sample") || strings.Contains(w.Body.String(), `rel="next"`) {
+		t.Fatalf("rate-limited page: status %d, body %s", w.Code, w.Body)
+	}
+}
+
+func TestOlderPostsRejectsUnissuedCursorsBeforeFetch(t *testing.T) {
+	provider := &pagingFixture{}
+	h := New(provider, http.NotFoundHandler(), time.Minute)
+	olderPath := olderPostsLink(t, testRequest(h, "/sample"))
+	for _, path := range []string{
+		"/sample?after=next%2B%2F%3D",
+		strings.Replace(olderPath, "/sample?", "/another_user?", 1),
+		olderPath + "extra",
+	} {
+		if w := testRequest(h, path); w.Code != 400 {
+			t.Errorf("unissued pagination path %q returned %d, want 400", path, w.Code)
+		}
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("HEAD", olderPath, nil))
+	if w.Code != 405 || provider.pageCalls != 0 || provider.profileCalls != 1 {
+		t.Fatalf("HEAD status = %d, paging calls = %d, profile calls = %d", w.Code, provider.pageCalls, provider.profileCalls)
+	}
+}

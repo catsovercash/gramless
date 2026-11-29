@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{if .Title}}{{.Title}} · {{end}}Gramless</title>
+  <link rel="stylesheet" href="{{styleURL}}">
+</head>
+<body{{if .Home}} class="home"{{end}}>
+{{if not .Home}}
+<header class="site-header">
+  <div class="shell"><a href="/">Gramless</a></div>
+</header>
+{{end}}
+<main class="shell">
+{{if .Home}}
+  <section class="lookup" aria-labelledby="home-title">
+    <h1 id="home-title">Gramless</h1>
+    <p class="lede">Browse public Instagram profiles and posts.</p>
+    <form action="/" method="get" role="search">
+      <label for="query">Username, post URL, or shortcode</label>
+      <div class="search-row">
+        <input type="search" id="query" name="q" value="{{.Query}}" placeholder="@username or instagram.com/p/…" aria-describedby="search-hint{{if .Message}} search-error{{end}}" {{if .Message}}aria-invalid="true" {{end}}required maxlength="2048" autocomplete="off" autocapitalize="none" spellcheck="false">
+        <button type="submit">Search</button>
+      </div>
+      <p class="muted hint" id="search-hint">Use <code>@username</code> for a profile or <code>p/SHORTCODE</code> for a post.</p>
+      {{if .Message}}<p class="search-error" id="search-error" role="alert">{{.Message}}</p>{{end}}
+    </form>
+  </section>
+{{else if .Profile}}
+  {{with .Profile}}
+  <section class="profile" aria-labelledby="profile-title">
+    <div class="profile-heading">
+      {{with previewURL .AvatarURL}}<img class="avatar" src="{{.}}" width="80" height="80" alt="">{{end}}
+      <div>
+        <h1 id="profile-title">{{if .DisplayName}}{{.DisplayName}}{{else}}@{{.Username}}{{end}}</h1>
+        {{if .DisplayName}}<p class="muted handle">@{{.Username}}</p>{{end}}
+      </div>
+    </div>
+    <dl class="counts">
+      <div><dt>Posts</dt><dd>{{count .PostCount}}</dd></div>
+      <div><dt>Followers</dt><dd>{{count .FollowerCount}}</dd></div>
+      <div><dt>Following</dt><dd>{{count .FollowingCount}}</dd></div>
+    </dl>
+    {{if .Bio}}<p class="prose">{{.Bio}}</p>{{end}}
+  </section>
+  <section aria-labelledby="posts">
+    <h2 id="posts">{{if $.OlderPage}}Older posts{{else}}Recent posts{{end}}</h2>
+    {{if $.Message}}
+    <p class="muted" role="alert"><strong>{{$.ErrorTitle}}.</strong> {{$.Message}}</p>
+    {{else if .Posts}}
+    <ul class="grid">
+      {{range .Posts}}
+      <li>
+        <a class="tile" href="/p/{{.Shortcode}}" aria-label="{{if .Carousel}}Carousel{{else if .Video}}Video{{else}}Post{{end}} {{.Shortcode}}{{if .Alt}}. {{.Alt}}{{end}}">
+          {{with previewURL .ThumbnailURL}}<img src="{{.}}" alt="" loading="lazy" decoding="async">{{else}}<span class="tile-fallback">View post</span>{{end}}
+          {{if .Carousel}}<span class="tile-type" aria-hidden="true">Carousel</span>{{else if .Video}}<span class="tile-type" aria-hidden="true">Video</span>{{end}}
+        </a>
+      </li>
+      {{end}}
+    </ul>
+    {{else if $.OlderPage}}<p class="muted">No more public posts are available.</p>
+    {{else}}<p class="muted">No recent public posts are available.</p>{{end}}
+    {{if $.NextPageURL}}
+    <nav class="post-pages" aria-label="Profile posts">
+      <a class="next-page" rel="next" href="{{$.NextPageURL}}">Next page</a>
+    </nav>
+    {{end}}
+  </section>
+  {{end}}
+{{else if .Post}}
+  <article class="post">
+    <header class="post-heading">
+      <h1>{{if username .Post.Author}}<a href="/{{.Post.Author}}">@{{.Post.Author}}</a>{{else}}Post{{end}}</h1>
+      {{if not .Post.Timestamp.IsZero}}<time class="muted" datetime="{{.Post.Timestamp.UTC.Format "2006-01-02T15:04:05Z"}}">{{.Post.Timestamp.UTC.Format "Jan 2, 2006 · 15:04 UTC"}}</time>{{end}}
+    </header>
+    {{if gt (len .Media) 1}}
+    <div class="carousel-frame">
+      <ol class="carousel" role="list" aria-label="Post carousel" tabindex="0">
+        {{range .Media}}
+        <li class="carousel-slide">
+          <span class="slide-target" id="slide-{{.Slide}}" hidden></span>
+          {{template "post-media" .}}
+          <span class="slide-count" aria-hidden="true">{{.Slide}} / {{len $.Media}}</span>
+          {{if .Prev}}<a class="slide-arrow slide-prev" href="#slide-{{.Prev}}" aria-label="Previous slide"><span aria-hidden="true">‹</span></a>{{end}}
+          {{if .Next}}<a class="slide-arrow slide-next" href="#slide-{{.Next}}" aria-label="Next slide"><span aria-hidden="true">›</span></a>{{end}}
+        </li>
+        {{end}}
+      </ol>
+    </div>
+    {{else}}
+    <div class="media">
+      {{template "post-media" (index .Media 0)}}
+    </div>
+    {{end}}
+    {{with .Post}}
+    {{if .Caption}}<p class="prose">{{.Caption}}</p>{{end}}
+    {{if or .LikeCount .CommentCount}}
+    <dl class="counts">
+      {{if .LikeCount}}<div><dt>Likes</dt><dd>{{count .LikeCount}}</dd></div>{{end}}
+      {{if .CommentCount}}<div><dt>Comments</dt><dd>{{count .CommentCount}}</dd></div>{{end}}
+    </dl>
+    {{end}}
+    {{end}}
+  </article>
+{{else}}
+  <section class="error" aria-labelledby="error-title">
+    <h1 id="error-title">{{.Title}}</h1>
+    <p class="muted">{{.Message}}</p>
+    <a href="/">Back to search</a>
+  </section>
+{{end}}
+</main>
+</body>
+</html>
+
+{{define "post-media"}}
+{{if .Video}}
+<video controls playsinline preload="{{if .Slide}}none{{else}}metadata{{end}}"{{if .Poster}} poster="{{.Poster}}"{{end}} src="{{.Src}}" aria-label="{{if .Alt}}{{.Alt}}{{else}}Post video{{end}}">Your browser cannot play this video.</video>
+{{else}}
+<img src="{{.Src}}" alt="{{if .Alt}}{{.Alt}}{{else}}Post image{{end}}" loading="lazy" decoding="async">
+{{end}}
+{{end}}

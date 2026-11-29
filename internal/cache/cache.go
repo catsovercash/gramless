@@ -1,0 +1,179 @@
+// Package cache provides a bounded, concurrent in-memory TTL cache.
+package cache
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+)
+
+const loadTimeout = 30 * time.Second
+
+var errIncompleteLoad = errors.New("cache load did not finish")
+
+type entry[T any] struct {
+	value   T
+	err     error
+	expires time.Time
+}
+
+type pendingLoad[T any] struct {
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters int
+	value   T
+	err     error
+}
+
+type Cache[T any] struct {
+	mu       sync.Mutex
+	entries  map[string]entry[T]
+	pending  map[string]*pendingLoad[T]
+	ttl      time.Duration
+	capacity int
+	now      func() time.Time
+	stats    Stats
+}
+
+type Stats struct {
+	Hits   uint64 `json:"hits"`
+	Shared uint64 `json:"shared"`
+	Loads  uint64 `json:"loads"`
+}
+
+func New[T any](ttl time.Duration, capacity int) *Cache[T] {
+	return &Cache[T]{
+		entries: make(map[string]entry[T]), ttl: ttl, capacity: capacity, now: time.Now,
+		pending: make(map[string]*pendingLoad[T]),
+	}
+}
+
+func (c *Cache[T]) Get(key string) (T, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e, ok := c.get(key); ok && e.err == nil {
+		c.stats.Hits++
+		return e.value, true
+	}
+	var zero T
+	return zero, false
+}
+
+func (c *Cache[T]) get(key string) (entry[T], bool) {
+	if e, ok := c.entries[key]; ok {
+		if c.now().Before(e.expires) {
+			return e, true
+		}
+		delete(c.entries, key)
+	}
+	return entry[T]{}, false
+}
+
+func (c *Cache[T]) Set(key string, value T) {
+	c.SetFor(key, value, c.ttl)
+}
+
+// SetFor stores a value with an explicit lifetime.
+func (c *Cache[T]) SetFor(key string, value T, ttl time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.set(key, value, nil, ttl)
+}
+
+func (c *Cache[T]) set(key string, value T, err error, ttl time.Duration) {
+	if c.capacity <= 0 || ttl <= 0 {
+		return
+	}
+	if _, exists := c.entries[key]; !exists && len(c.entries) >= c.capacity {
+		var oldestKey string
+		var oldest time.Time
+		for k, e := range c.entries {
+			if oldest.IsZero() || e.expires.Before(oldest) {
+				oldestKey, oldest = k, e.expires
+			}
+		}
+		delete(c.entries, oldestKey)
+	}
+	c.entries[key] = entry[T]{value: value, err: err, expires: c.now().Add(ttl)}
+}
+
+// GetOrLoad shares one load per key until its deadline or until all callers leave.
+func (c *Cache[T]) GetOrLoad(ctx context.Context, key string, load func(context.Context) (T, error)) (T, error) {
+	return c.GetOrLoadFor(ctx, key, func(ctx context.Context) (T, time.Duration, error) {
+		value, err := load(ctx)
+		if err != nil {
+			return value, 0, err
+		}
+		return value, c.ttl, nil
+	})
+}
+
+// GetOrLoadFor retains results, including errors, only when the loader returns a positive TTL.
+func (c *Cache[T]) GetOrLoadFor(ctx context.Context, key string, load func(context.Context) (T, time.Duration, error)) (T, error) {
+	c.mu.Lock()
+	if e, ok := c.get(key); ok {
+		c.stats.Hits++
+		c.mu.Unlock()
+		return e.value, e.err
+	}
+	if err := ctx.Err(); err != nil {
+		c.mu.Unlock()
+		var zero T
+		return zero, err
+	}
+	call, exists := c.pending[key]
+	if exists {
+		c.stats.Shared++
+	} else {
+		c.stats.Loads++
+		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), loadTimeout)
+		call = &pendingLoad[T]{done: make(chan struct{}), cancel: cancel, err: errIncompleteLoad}
+		c.pending[key] = call
+		go c.load(loadCtx, key, call, load)
+	}
+	call.waiters++
+	c.mu.Unlock()
+
+	select {
+	case <-ctx.Done():
+		c.mu.Lock()
+		call.waiters--
+		if call.waiters == 0 && c.pending[key] == call {
+			delete(c.pending, key)
+			call.cancel()
+		}
+		c.mu.Unlock()
+		var zero T
+		return zero, ctx.Err()
+	case <-call.done:
+		return call.value, call.err
+	}
+}
+
+func (c *Cache[T]) load(ctx context.Context, key string, call *pendingLoad[T], load func(context.Context) (T, time.Duration, error)) {
+	var ttl time.Duration
+	defer call.cancel()
+	defer func() {
+		// An interrupted loader leaves the initial error for its waiters.
+		_ = recover()
+		if err := ctx.Err(); err != nil {
+			call.err, ttl = err, 0
+		}
+		c.mu.Lock()
+		if c.pending[key] == call {
+			c.set(key, call.value, call.err, ttl)
+			delete(c.pending, key)
+		}
+		close(call.done)
+		c.mu.Unlock()
+	}()
+	call.value, ttl, call.err = load(ctx)
+}
+
+// Stats returns the number of retained hits, shared waits, and new loads.
+func (c *Cache[T]) Stats() Stats {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.stats
+}
