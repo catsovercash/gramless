@@ -72,7 +72,7 @@ func New() *Handler {
 func NewWithLimits(limits Limits) *Handler {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
-	transport.DialContext = dialPublic
+	transport.DialContext = newPublicDialer().dial
 	transport.DisableCompression = true
 	transport.ResponseHeaderTimeout = 10 * time.Second
 	return newHandlerWithLimits(transport, limits)
