@@ -27,7 +27,7 @@ type previewImage struct {
 	acceptRanges  string
 }
 
-func (image previewImage) serve(w http.ResponseWriter) {
+func (h *Handler) servePreviewImage(w http.ResponseWriter, image previewImage) {
 	w.Header().Set("Content-Type", image.contentType)
 	if image.contentLength != "" {
 		w.Header().Set("Content-Length", image.contentLength)
@@ -36,7 +36,8 @@ func (image previewImage) serve(w http.ResponseWriter) {
 		w.Header().Set("Accept-Ranges", image.acceptRanges)
 	}
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(image.body)
+	n, _ := w.Write(image.body)
+	h.bytesServed.Add(uint64(n))
 }
 
 type previewLoad struct {
@@ -111,7 +112,7 @@ func (h *Handler) servePreview(w http.ResponseWriter, req *http.Request) {
 	for {
 		image, load, leader := h.previews.lookup(key)
 		if image.body != nil {
-			image.serve(w)
+			h.servePreviewImage(w, image)
 			return
 		}
 		if load == nil {
@@ -127,7 +128,7 @@ func (h *Handler) servePreview(w http.ResponseWriter, req *http.Request) {
 			return
 		case <-load.done:
 			if time.Now().Before(load.expires) {
-				load.image.serve(w)
+				h.servePreviewImage(w, load.image)
 				return
 			}
 			if load.failure.status != 0 {
@@ -176,7 +177,7 @@ func (h *Handler) fillPreview(w http.ResponseWriter, req *http.Request, key stri
 	case failure.status != 0:
 		failure.serve(w)
 	case image.body != nil:
-		image.serve(w)
+		h.servePreviewImage(w, image)
 	default:
 		h.streamMedia(w, req, resp)
 	}

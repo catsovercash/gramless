@@ -51,7 +51,7 @@ func TestPreviewSharesConcurrentVisitors(t *testing.T) {
 	}
 	stats := h.Stats()
 	if stats.Requests != 3 || stats.UpstreamRequests != 1 || stats.UpstreamRateLimited != 0 ||
-		stats.Cache.Loads != 1 || stats.Cache.Shared != 1 || stats.Cache.Hits != 1 {
+		stats.Cache.Loads != 1 || stats.Cache.Shared != 1 || stats.Cache.Hits != 1 || stats.BytesServed != 15 {
 		t.Fatalf("unexpected proxy stats %+v", stats)
 	}
 }

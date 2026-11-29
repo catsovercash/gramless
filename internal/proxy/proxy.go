@@ -25,31 +25,39 @@ var (
 )
 
 type Handler struct {
-	client              *http.Client
-	references          cipher.AEAD
-	now                 func() time.Time
-	streams             chan struct{}
-	maxTransferBytes    int64
-	previews            *previewCache
-	requests            atomic.Uint64
-	upstreamRequests    atomic.Uint64
-	upstreamRateLimited atomic.Uint64
+	client                *http.Client
+	references            cipher.AEAD
+	now                   func() time.Time
+	streams               chan struct{}
+	maxTransferBytes      int64
+	previews              *previewCache
+	requests              atomic.Uint64
+	upstreamRequests      atomic.Uint64
+	upstreamRateLimited   atomic.Uint64
+	bytesServed           atomic.Uint64
+	streamLimitRejections atomic.Uint64
 }
 
 // Stats contains aggregate media proxy activity.
 type Stats struct {
-	Requests            uint64      `json:"requests"`
-	UpstreamRequests    uint64      `json:"upstream_requests"`
-	UpstreamRateLimited uint64      `json:"upstream_429"`
-	Cache               cache.Stats `json:"cache"`
+	Requests              uint64      `json:"requests"`
+	UpstreamRequests      uint64      `json:"upstream_requests"`
+	UpstreamRateLimited   uint64      `json:"upstream_429"`
+	BytesServed           uint64      `json:"bytes_served"`
+	ActiveStreams         int         `json:"active_streams"`
+	StreamLimitRejections uint64      `json:"stream_limit_rejections"`
+	Cache                 cache.Stats `json:"cache"`
 }
 
 func (h *Handler) Stats() Stats {
 	return Stats{
-		Requests:            h.requests.Load(),
-		UpstreamRequests:    h.upstreamRequests.Load(),
-		UpstreamRateLimited: h.upstreamRateLimited.Load(),
-		Cache:               h.previews.stats(),
+		Requests:              h.requests.Load(),
+		UpstreamRequests:      h.upstreamRequests.Load(),
+		UpstreamRateLimited:   h.upstreamRateLimited.Load(),
+		BytesServed:           h.bytesServed.Load(),
+		ActiveStreams:         len(h.streams),
+		StreamLimitRejections: h.streamLimitRejections.Load(),
+		Cache:                 h.previews.stats(),
 	}
 }
 
@@ -247,6 +255,7 @@ func (h *Handler) fetchMedia(req *http.Request) (*http.Response, mediaFailure) {
 	select {
 	case h.streams <- struct{}{}:
 	default:
+		h.streamLimitRejections.Add(1)
 		return nil, mediaFailure{status: http.StatusServiceUnavailable, message: "Gramless is busy. Try again shortly."}
 	}
 	release := func() { <-h.streams }
@@ -319,6 +328,7 @@ func (h *Handler) streamMedia(w http.ResponseWriter, req *http.Request, resp *ht
 	}
 	body := &io.LimitedReader{R: resp.Body, N: limit}
 	written, err := io.Copy(w, body)
+	h.bytesServed.Add(uint64(written))
 	if err != nil || (resp.ContentLength >= 0 && written != resp.ContentLength) {
 		panic(http.ErrAbortHandler)
 	}

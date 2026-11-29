@@ -29,9 +29,34 @@ All upstream media fetches share the concurrency cap, including preview misses a
 
 Confirmed missing profiles and posts are cached for 30 seconds. Rate limits, blocks, and older-page errors remain retryable.
 
+### Public media limits with NGINX
+
+Set these zones in the `http` context of the public-facing NGINX instance.
+
+```nginx
+limit_req_zone $binary_remote_addr zone=gramless_media_rate:10m rate=5r/s;
+limit_conn_zone $binary_remote_addr zone=gramless_media_connections:10m;
+```
+
+Add this location to the Gramless HTTPS virtual host. Adjust the loopback port if you changed `GRAMLESS_PORT`. The example allows a burst of 30 thumbnail requests and up to six active media requests per client IP.
+
+```nginx
+location = /proxy {
+    limit_req zone=gramless_media_rate burst=30 nodelay;
+    limit_req_status 429;
+    limit_conn gramless_media_connections 6;
+    limit_conn_status 429;
+    access_log off;
+    proxy_buffering off;
+    proxy_pass http://127.0.0.1:8080;
+}
+```
+
+Keep Gramless bound to loopback so public requests pass through the limits. If another trusted proxy fronts NGINX, configure NGINX to recover the client address only from that proxy.
+
 ## Diagnostics
 
-Open `http://localhost:8080/-/metrics` to see per-instance counters. Compare them before and after a test. The metadata and media sections count incoming requests, upstream fetches, upstream 429s, and cache activity. The metadata `response_429` counter also includes responses served during an active cooldown. The upstream metadata counters distinguish login redirects (`upstream_login_required`), timeouts (`upstream_timeout`), other transport errors (`upstream_network_error`), and unexpected status or content (`upstream_unexpected_response`).
+Open `http://localhost:8080/-/metrics` to see per-instance counters. Compare them before and after a test. The metadata and media sections count incoming requests, upstream fetches, upstream 429s, and cache activity. Media `bytes_served` counts response body bytes written for streams and cached previews. `active_streams` reports occupied upstream slots, and `stream_limit_rejections` counts new upstream fetches refused when all slots are busy. The metadata `response_429` counter also includes responses served during an active cooldown. The upstream metadata counters distinguish login redirects (`upstream_login_required`), timeouts (`upstream_timeout`), other transport errors (`upstream_network_error`), and unexpected status or content (`upstream_unexpected_response`).
 
 Cache `hits` count retained results, `shared` counts requests that joined a fetch in progress, and `loads` counts new cache loads. The endpoint is reachable wherever Gramless is exposed. It returns aggregate counts without IPs, usernames, or URLs. Counters reset on restart.
 

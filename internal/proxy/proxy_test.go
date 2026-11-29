@@ -121,6 +121,9 @@ func TestMediaBudget(t *testing.T) {
 	<-entered
 	busy := httptest.NewRecorder()
 	h.ServeHTTP(busy, request("next.jpg"))
+	if stats := h.Stats(); stats.ActiveStreams != 1 || stats.StreamLimitRejections != 1 {
+		t.Errorf("saturated proxy metrics: %+v", stats)
+	}
 	close(release)
 	<-done
 	if busy.Code != 503 || busy.Header().Get("Retry-After") == "" {
@@ -139,6 +142,9 @@ func TestMediaBudget(t *testing.T) {
 	h.ServeHTTP(partial, seek)
 	if partial.Code != 206 || partial.Header().Get("Content-Range") != "bytes 2-5/20" || partial.Body.String() != "2345" {
 		t.Errorf("video seek returned %d %v %q", partial.Code, partial.Header(), partial.Body.String())
+	}
+	if stats := h.Stats(); stats.ActiveStreams != 0 || stats.BytesServed != 4 {
+		t.Errorf("proxy metrics after serving a range: %+v", stats)
 	}
 }
 
