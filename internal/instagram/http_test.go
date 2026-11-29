@@ -460,3 +460,32 @@ func TestStoryReportsUnavailableFromLoggedOutPageWithNoMedia(t *testing.T) {
 		t.Fatalf("story error = %v, want %v", err, ErrStoryUnavailable)
 	}
 }
+
+func TestReelsUsesTheRequestedProfilesSeparateGrid(t *testing.T) {
+	const body = `
+	<script type="application/json">{"data":{"xig_user_by_username":{"id":"profile-one","username":"sample","has_any_clips":true}}}</script>
+	<script type="application/json">{"data":{"xig_user_by_username":{"id":"profile-two","polaris_clips_connection":{"edges":[{"node":{"code":"WrongReel"}}]}}}}</script>
+	<script type="application/json">{"data":{"xig_user_by_username":{"id":"profile-one",
+		"polaris_clips_connection":{"edges":[{"node":{"code":"RightReel","display_uri":"https://a.cdninstagram.com/reel.jpg"}}]}}}}</script>`
+	provider := NewHTTPProvider(fixtureClient(t, "/sample/reels/", 200, body), "")
+	items, err := provider.GetProfileSection(context.Background(), "sample", ProfileReels)
+	if err != nil || len(items) != 1 || items[0].Shortcode != "RightReel" || !items[0].Video ||
+		items[0].ThumbnailURL != "https://a.cdninstagram.com/reel.jpg" {
+		t.Fatalf("reels = %+v, error %v", items, err)
+	}
+}
+
+func TestTaggedSectionPreservesSignInRedirect(t *testing.T) {
+	client := &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/sample/tagged/" {
+			t.Fatalf("unexpected path %q", r.URL.Path)
+		}
+		return &http.Response{StatusCode: http.StatusFound, Header: http.Header{
+			"Location": {"/accounts/login/?next=%2Fsample%2Ftagged%2F"},
+		}, Body: http.NoBody}, nil
+	})}
+	provider := NewHTTPProvider(client, "")
+	if items, err := provider.GetProfileSection(context.Background(), "sample", ProfileTagged); len(items) != 0 || !errors.Is(err, ErrLoginRequired) {
+		t.Fatalf("tagged items = %+v, error %v", items, err)
+	}
+}
