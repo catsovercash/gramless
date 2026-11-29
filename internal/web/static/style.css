@@ -62,6 +62,7 @@ main.shell { padding-block: clamp(1.5rem, 5vw, 3rem); }
 .counts dt { color: var(--muted); font-size: .85rem; }
 .counts dd { order: -1; margin: 0; font-weight: 650; font-variant-numeric: tabular-nums; }
 .prose { margin-top: 1rem; }
+.bio-links { display: flex; flex-wrap: wrap; gap: .35rem 1rem; margin: .65rem 0 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
 
 .grid { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(.25rem, 1.2vw, .75rem); }
 .tile { display: grid; position: relative; aspect-ratio: 1; overflow: hidden; border: 1px solid var(--border); border-radius: .3rem; background: var(--surface); }

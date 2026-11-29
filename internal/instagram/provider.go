@@ -45,10 +45,15 @@ type ProfilePostsProvider interface {
 type Profile struct {
 	Username, DisplayName, Bio, AvatarURL    string
 	PostCount, FollowerCount, FollowingCount *int
+	BioLinks                                 []ProfileLink
 	Posts                                    []PostPreview
 	PostsUnavailable                         bool
 	NextCursor                               string
 	pagination                               profilePagination
+}
+
+type ProfileLink struct {
+	URL, Title string
 }
 
 type PostPage struct {

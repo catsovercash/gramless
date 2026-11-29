@@ -372,3 +372,28 @@ func TestProfileSurvivesUnavailableTimeline(t *testing.T) {
 		}
 	}
 }
+
+func TestProfileReadsDirectBioLinks(t *testing.T) {
+	const body = `<script type="application/json">{"data":{"xig_user_by_username":{
+		"username":"sample","biography":"About","bio_links":[
+		{"title":"Project","url":"https://example.test/project","lynx_url":"https://l.instagram.com/?u=tracking"},
+		{"url":"javascript:alert(1)"},{"url":"https://secret@example.test/"},
+		{"title":3,"url":"https://example.test/changed"},
+		{"url":"https://example.test/project"},{"url":"https://second.test/docs"}
+		],"external_url":"https://legacy.test/"
+	}}}</script>`
+	profile, err := NewHTTPProvider(fixtureClient(t, "/sample/", 200, body), "").GetProfile(context.Background(), "sample")
+	if err != nil || len(profile.BioLinks) != 3 {
+		t.Fatalf("profile links: %+v, error %v", profile.BioLinks, err)
+	}
+	want := []ProfileLink{
+		{URL: "https://example.test/project", Title: "Project"},
+		{URL: "https://second.test/docs", Title: "second.test"},
+		{URL: "https://legacy.test/", Title: "legacy.test"},
+	}
+	for i, link := range profile.BioLinks {
+		if link != want[i] {
+			t.Errorf("link %d = %+v, want %+v", i, link, want[i])
+		}
+	}
+}

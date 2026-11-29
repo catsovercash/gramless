@@ -38,6 +38,11 @@
       <div><dt>Following</dt><dd>{{count .FollowingCount}}</dd></div>
     </dl>
     {{if .Bio}}<p class="prose">{{.Bio}}</p>{{end}}
+    {{with .BioLinks}}
+    <ul class="bio-links" aria-label="Profile links">
+      {{range .}}<li><a href="{{.URL}}" rel="ugc noreferrer">{{.Title}}</a></li>{{end}}
+    </ul>
+    {{end}}
   </section>
   <section aria-labelledby="posts">
     <h2 id="posts">{{if $.OlderPage}}Older posts{{else}}Recent posts{{end}}</h2>

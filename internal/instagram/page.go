@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"net/url"
 	"regexp"
+	"strings"
 	"time"
 
 	"gramless/internal/proxy"
@@ -66,6 +68,8 @@ type profileData struct {
 	Username      string               `json:"username"`
 	FullName      string               `json:"full_name"`
 	Bio           string               `json:"biography"`
+	BioLinks      json.RawMessage      `json:"bio_links"`
+	ExternalURL   json.RawMessage      `json:"external_url"`
 	Avatar        string               `json:"profile_pic_url"`
 	HDProfilePic  struct{ URL string } `json:"hd_profile_pic_url_info"`
 	AllMediaCount *int                 `json:"all_media_count"`
@@ -115,6 +119,7 @@ func (d profileData) profile() Profile {
 	}
 	p := Profile{
 		Username: d.Username, DisplayName: d.FullName, Bio: d.Bio, AvatarURL: avatar,
+		BioLinks:  profileLinks(d.BioLinks, d.ExternalURL),
 		PostCount: d.count(), FollowerCount: visibleCount(d.Followers), FollowingCount: visibleCount(d.Following),
 	}
 	if d.Timeline != nil {
@@ -125,6 +130,39 @@ func (d profileData) profile() Profile {
 		}
 	}
 	return p
+}
+
+func profileLinks(links, external json.RawMessage) []ProfileLink {
+	var result []ProfileLink
+	seen := make(map[string]bool)
+	add := func(raw, title string) {
+		raw = strings.TrimSpace(raw)
+		u, err := url.Parse(raw)
+		if err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") ||
+			strings.EqualFold(u.Hostname(), "l.instagram.com") || seen[raw] {
+			return
+		}
+		title = strings.TrimSpace(title)
+		if title == "" {
+			title = u.Hostname()
+		}
+		seen[raw] = true
+		result = append(result, ProfileLink{URL: raw, Title: title})
+	}
+	var items []json.RawMessage
+	if json.Unmarshal(links, &items) == nil {
+		for _, item := range items {
+			var link ProfileLink
+			if json.Unmarshal(item, &link) == nil {
+				add(link.URL, link.Title)
+			}
+		}
+	}
+	var legacy string
+	if json.Unmarshal(external, &legacy) == nil {
+		add(legacy, "")
+	}
+	return result
 }
 
 type candidate struct {
