@@ -41,26 +41,28 @@ type HTTPProvider struct {
 
 type FetchStats struct {
 	telemetry.ResponseTiming
-	RateLimitEvents            RateLimitEvents `json:"rate_limit_events_by_operation"`
-	QueueOccupancy             int             `json:"queue_occupancy"`
-	QueueCapacity              int             `json:"queue_capacity"`
-	CooldownActive             bool            `json:"cooldown_active"`
-	CooldownRemainingMS        int64           `json:"cooldown_remaining_ms"`
-	CooldownUntil              *time.Time      `json:"cooldown_until,omitempty"`
-	UpstreamRequests           uint64          `json:"upstream_requests"`
-	UpstreamRateLimited        uint64          `json:"upstream_429"`
-	UpstreamGraphQLRateLimited uint64          `json:"upstream_graphql_rate_limited"`
-	UpstreamLoginRequired      uint64          `json:"upstream_login_required"`
-	UpstreamTimeout            uint64          `json:"upstream_timeout"`
-	UpstreamNetworkError       uint64          `json:"upstream_network_error"`
-	UpstreamUnexpectedResponse uint64          `json:"upstream_unexpected_response"`
+	ThrottleRejections         ThrottleRejections `json:"throttle_rejections"`
+	RateLimitEvents            RateLimitEvents    `json:"rate_limit_events_by_operation"`
+	QueueOccupancy             int                `json:"queue_occupancy"`
+	QueueCapacity              int                `json:"queue_capacity"`
+	CooldownActive             bool               `json:"cooldown_active"`
+	CooldownRemainingMS        int64              `json:"cooldown_remaining_ms"`
+	CooldownUntil              *time.Time         `json:"cooldown_until,omitempty"`
+	UpstreamRequests           uint64             `json:"upstream_requests"`
+	UpstreamRateLimited        uint64             `json:"upstream_429"`
+	UpstreamGraphQLRateLimited uint64             `json:"upstream_graphql_rate_limited"`
+	UpstreamLoginRequired      uint64             `json:"upstream_login_required"`
+	UpstreamTimeout            uint64             `json:"upstream_timeout"`
+	UpstreamNetworkError       uint64             `json:"upstream_network_error"`
+	UpstreamUnexpectedResponse uint64             `json:"upstream_unexpected_response"`
 }
 
 func (h *HTTPProvider) Stats() FetchStats {
 	stats := FetchStats{
-		ResponseTiming:  h.latency.Snapshot(),
-		RateLimitEvents: h.rateLimitEvents.snapshot(),
-		QueueOccupancy:  len(h.throttle.pending), QueueCapacity: cap(h.throttle.pending),
+		ThrottleRejections: h.throttle.rejectionStats(),
+		ResponseTiming:     h.latency.Snapshot(),
+		RateLimitEvents:    h.rateLimitEvents.snapshot(),
+		QueueOccupancy:     len(h.throttle.pending), QueueCapacity: cap(h.throttle.pending),
 		UpstreamRequests: h.requests.Load(), UpstreamRateLimited: h.limited.Load(),
 		UpstreamGraphQLRateLimited: h.graphqlLimited.Load(), UpstreamLoginRequired: h.login.Load(), UpstreamTimeout: h.timeouts.Load(),
 		UpstreamNetworkError: h.network.Load(), UpstreamUnexpectedResponse: h.unexpected.Load(),

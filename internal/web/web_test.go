@@ -853,3 +853,25 @@ func TestMetricsCountStaleProfileAndGridOncePerResponse(t *testing.T) {
 		t.Fatalf("expected two stale profile hits, got %d", got)
 	}
 }
+
+func TestMetricsCountClientAdmissionRejections(t *testing.T) {
+	h := New(&fixtureProvider{}, proxy.New(), testCachePolicy)
+	for i := 0; i <= clientRequests; i++ {
+		want := http.StatusOK
+		if i == clientRequests {
+			want = http.StatusTooManyRequests
+		}
+		if w := testRequest(h, "/sample"); w.Code != want {
+			t.Fatalf("request %d returned %d, want %d", i+1, w.Code, want)
+		}
+	}
+	var metrics struct {
+		Metadata metadataMetrics
+	}
+	if err := json.Unmarshal(testRequest(h, "/-/metrics").Body.Bytes(), &metrics); err != nil {
+		t.Fatal(err)
+	}
+	if m := metrics.Metadata; m.RejectedRequests != 1 || m.ClientLimitRejections != 1 || m.Response429 != 1 {
+		t.Fatalf("unexpected rejection counters: %+v", m)
+	}
+}

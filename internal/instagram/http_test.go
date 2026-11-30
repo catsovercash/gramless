@@ -117,6 +117,9 @@ func TestThrottleFullQueueHonorsActiveCooldown(t *testing.T) {
 	if err := <-result; !errors.Is(err, ErrRateLimited) {
 		t.Fatalf("queued lookup returned %v after cooldown began, want ErrRateLimited", err)
 	}
+	if stats := gate.rejectionStats(); stats != (ThrottleRejections{QueueFull: 1, Cooldown: 2}) {
+		t.Fatalf("unexpected rejected requests: %+v", stats)
+	}
 }
 
 func TestThrottleSpacesSuccessfulFetches(t *testing.T) {

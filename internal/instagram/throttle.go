@@ -46,9 +46,12 @@ type requestThrottle struct {
 	oldest int
 
 	// Only the request holding active reads or changes nextStart.
-	nextStart time.Time
-	backoff   time.Duration
-	resumeAt  atomic.Pointer[time.Time]
+	nextStart        time.Time
+	backoff          time.Duration
+	resumeAt         atomic.Pointer[time.Time]
+	rejectedCooldown atomic.Uint64
+	rejectedQueue    atomic.Uint64
+	rejectedBudget   atomic.Uint64
 }
 
 func newRequestThrottle(limits ThrottleConfig) *requestThrottle {
@@ -87,6 +90,7 @@ func (t *requestThrottle) charge(now time.Time) error {
 	}
 	retryAt := t.starts[t.oldest].Add(t.config.Window)
 	if now.Before(retryAt) {
+		t.rejectedBudget.Add(1)
 		return &RateLimitError{RetryAt: retryAt}
 	}
 	t.starts[t.oldest] = now
@@ -96,11 +100,13 @@ func (t *requestThrottle) charge(now time.Time) error {
 
 func (t *requestThrottle) acquire(ctx context.Context) (func(), error) {
 	if err := t.cooldown(t.now()); err != nil {
+		t.rejectedCooldown.Add(1)
 		return nil, err
 	}
 	select {
 	case t.pending <- struct{}{}:
 	default:
+		t.rejectedQueue.Add(1)
 		return nil, ErrBusy
 	}
 
@@ -117,6 +123,7 @@ func (t *requestThrottle) acquire(ctx context.Context) (func(), error) {
 
 	now := t.now()
 	if err := t.cooldown(now); err != nil {
+		t.rejectedCooldown.Add(1)
 		release()
 		return nil, err
 	}
@@ -163,6 +170,16 @@ func (t *requestThrottle) cooldown(now time.Time) *RateLimitError {
 		return &RateLimitError{RetryAt: *resumeAt}
 	}
 	return nil
+}
+
+type ThrottleRejections struct {
+	Cooldown  uint64 `json:"cooldown"`
+	QueueFull uint64 `json:"queue_full"`
+	Budget    uint64 `json:"budget"`
+}
+
+func (t *requestThrottle) rejectionStats() ThrottleRejections {
+	return ThrottleRejections{Cooldown: t.rejectedCooldown.Load(), QueueFull: t.rejectedQueue.Load(), Budget: t.rejectedBudget.Load()}
 }
 
 func retryAfterDeadline(now time.Time, header string) (time.Time, bool) {

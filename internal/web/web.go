@@ -42,19 +42,20 @@ var (
 const missingTTL = 30 * time.Second
 
 type site struct {
-	page        *template.Template
-	provider    instagram.Provider
-	profiles    profileCache
-	older       *cache.Cache[instagram.PostPage]
-	pageParents *cache.Cache[string]
-	posts       *cache.Cache[postView]
-	highlights  *cache.Cache[reelView]
-	cursorKey   [32]byte
-	cachePolicy CachePolicy
-	stalePolicy cache.StalePolicy
-	requests    atomic.Uint64
-	limited     atomic.Uint64
-	clients     clientLimiter
+	page                  *template.Template
+	provider              instagram.Provider
+	profiles              profileCache
+	older                 *cache.Cache[instagram.PostPage]
+	pageParents           *cache.Cache[string]
+	posts                 *cache.Cache[postView]
+	highlights            *cache.Cache[reelView]
+	cursorKey             [32]byte
+	cachePolicy           CachePolicy
+	stalePolicy           cache.StalePolicy
+	requests              atomic.Uint64
+	limited               atomic.Uint64
+	clientLimitRejections atomic.Uint64
+	clients               clientLimiter
 }
 
 type pageData struct {

@@ -10,6 +10,8 @@ import (
 )
 
 type metadataMetrics struct {
+	RejectedRequests      uint64 `json:"rejected_requests"`
+	ClientLimitRejections uint64 `json:"client_limit_rejections"`
 	instagram.FetchStats
 	Requests       uint64      `json:"requests"`
 	Response429    uint64      `json:"response_429"`
@@ -25,17 +27,20 @@ func (s *site) serveMetrics(w http.ResponseWriter, media http.Handler) {
 		Media    proxy.Stats     `json:"media"`
 	}{
 		Metadata: metadataMetrics{
-			Requests:       s.requests.Load(),
-			Response429:    s.limited.Load(),
-			ProfileCache:   s.profiles.stats(),
-			PostCache:      s.posts.Stats(),
-			OlderCache:     s.older.Stats(),
-			HighlightCache: s.highlights.Stats(),
+			ClientLimitRejections: s.clientLimitRejections.Load(),
+			Requests:              s.requests.Load(),
+			Response429:           s.limited.Load(),
+			ProfileCache:          s.profiles.stats(),
+			PostCache:             s.posts.Stats(),
+			OlderCache:            s.older.Stats(),
+			HighlightCache:        s.highlights.Stats(),
 		},
 	}
 	if reporter, ok := s.provider.(interface{ Stats() instagram.FetchStats }); ok {
 		snapshot.Metadata.FetchStats = reporter.Stats()
 	}
+	rejections := snapshot.Metadata.ThrottleRejections
+	snapshot.Metadata.RejectedRequests = snapshot.Metadata.ClientLimitRejections + rejections.Cooldown + rejections.QueueFull + rejections.Budget
 	if reporter, ok := media.(interface{ Stats() proxy.Stats }); ok {
 		snapshot.Media = reporter.Stats()
 	}

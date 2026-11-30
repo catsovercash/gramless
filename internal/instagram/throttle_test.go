@@ -28,6 +28,9 @@ func TestRollingBudgetExpiresIndividualRequests(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(61*time.Second, 70*time.Second)
+	if got := gate.rejectionStats().Budget; got != 2 {
+		t.Fatalf("budget rejections = %d, want 2", got)
+	}
 }
 
 func TestFallbackCooldownDoublesAndResets(t *testing.T) {

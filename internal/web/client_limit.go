@@ -36,6 +36,7 @@ func (s *site) limitClient(next http.HandlerFunc) http.HandlerFunc {
 		if release == nil {
 			w.Header().Set("Retry-After", strconv.Itoa(int((retry+time.Second-1)/time.Second)))
 			s.limited.Add(1)
+			s.clientLimitRejections.Add(1)
 			s.render(w, http.StatusTooManyRequests, pageData{Title: "too many requests", Message: "please try again shortly."})
 			return
 		}
