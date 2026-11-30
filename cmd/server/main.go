@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"log"
 	"net/http"
 	"net/netip"
@@ -56,19 +57,32 @@ func metadataCachePolicy() web.CachePolicy {
 }
 
 func trustedProxies() []netip.Prefix {
-	value := strings.TrimSpace(os.Getenv("TRUSTED_PROXY_CIDRS"))
-	if value == "" {
-		return nil
+	prefixes, err := parseTrustedProxies(os.Getenv("TRUSTED_PROXY_CIDRS"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	return prefixes
+}
+
+func parseTrustedProxies(value string) ([]netip.Prefix, error) {
+	if strings.TrimSpace(value) == "" {
+		return nil, nil
 	}
 	var prefixes []netip.Prefix
 	for _, part := range strings.Split(value, ",") {
-		prefix, err := netip.ParsePrefix(strings.TrimSpace(part))
+		part = strings.TrimSpace(part)
+		if addr, err := netip.ParseAddr(part); err == nil && addr.Zone() == "" && !addr.IsUnspecified() {
+			addr = addr.Unmap()
+			prefixes = append(prefixes, netip.PrefixFrom(addr, addr.BitLen()))
+			continue
+		}
+		prefix, err := netip.ParsePrefix(part)
 		if err != nil || prefix.Bits() == 0 || prefix.Addr().Is4In6() {
-			log.Fatal("TRUSTED_PROXY_CIDRS must contain specific IPv4 or IPv6 CIDRs")
+			return nil, errors.New("TRUSTED_PROXY_CIDRS must contain specific IPv4 or IPv6 addresses or CIDRs")
 		}
 		prefixes = append(prefixes, prefix.Masked())
 	}
-	return prefixes
+	return prefixes, nil
 }
 
 func metadataThrottleConfig() instagram.ThrottleConfig {

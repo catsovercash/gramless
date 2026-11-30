@@ -24,3 +24,15 @@ func TestMetadataCacheDefaultsAndOverrides(t *testing.T) {
 		t.Fatalf("unexpected overridden cache policy: %+v", policy)
 	}
 }
+
+func TestParseTrustedProxies(t *testing.T) {
+	got, err := parseTrustedProxies("127.0.0.1, ::1, 192.0.2.9/29")
+	if err != nil || len(got) != 3 || got[0].String() != "127.0.0.1/32" || got[1].String() != "::1/128" || got[2].String() != "192.0.2.8/29" {
+		t.Fatalf("trusted proxies = %v, %v", got, err)
+	}
+	for _, value := range []string{"0.0.0.0/0", "::/0", "fe80::1%eth0", "127.0.0.1,"} {
+		if _, err := parseTrustedProxies(value); err == nil {
+			t.Errorf("accepted %q", value)
+		}
+	}
+}
