@@ -1112,3 +1112,78 @@ func TestAboutExplainsPrivacyAndReporting(t *testing.T) {
 		}
 	}
 }
+
+func TestMetricsReportRevisionAndCoalescedMediaRefresh(t *testing.T) {
+	provider := &waitingMediaRefreshProvider{started: make(chan struct{}), release: make(chan struct{})}
+	policy := testCachePolicy
+	policy.BuildRevision = "test-revision"
+	var unavailable atomic.Bool
+	h := newWebHandler(provider, proxy.New(), policy, func(_ string, loadedAt time.Time) bool {
+		return unavailable.Load() && loadedAt.Before(provider.markedAt)
+	})
+	const path = "/p/AbCdEf12345"
+	if w := testRequest(h, path); w.Code != http.StatusOK {
+		t.Fatalf("seed response = %d", w.Code)
+	}
+	provider.markedAt = time.Now()
+	unavailable.Store(true)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	results := make(chan int, 2)
+	fetch := func(ctx context.Context) {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil).WithContext(ctx))
+		results <- w.Code
+	}
+	go fetch(ctx)
+	select {
+	case <-provider.started:
+	case <-ctx.Done():
+		t.Fatal("revalidation did not start")
+	}
+	waiter := &observedContext{Context: ctx, waiting: make(chan struct{})}
+	go fetch(waiter)
+	select {
+	case <-waiter.waiting:
+	case <-ctx.Done():
+		t.Fatal("request did not join the in-flight revalidation")
+	}
+	close(provider.release)
+	for range 2 {
+		if got := <-results; got != http.StatusOK {
+			t.Fatalf("refresh response = %d", got)
+		}
+	}
+	var stats struct {
+		BuildRevision string `json:"build_revision"`
+		Metadata      struct {
+			MediaRevalidations uint64 `json:"media_revalidations"`
+		}
+	}
+	if err := json.Unmarshal(testRequest(h, "/-/metrics").Body.Bytes(), &stats); err != nil {
+		t.Fatal(err)
+	}
+	if stats.BuildRevision != "test-revision" || stats.Metadata.MediaRevalidations != 1 || provider.calls.Load() != 2 {
+		t.Fatalf("unexpected metrics %+v; upstream calls %d", stats, provider.calls.Load())
+	}
+}
+
+type waitingMediaRefreshProvider struct {
+	fixtureProvider
+	calls            atomic.Int32
+	markedAt         time.Time
+	started, release chan struct{}
+}
+
+func (p *waitingMediaRefreshProvider) GetPost(ctx context.Context, shortcode string) (instagram.Post, error) {
+	if p.calls.Add(1) == 2 {
+		close(p.started)
+		select {
+		case <-p.release:
+		case <-ctx.Done():
+			return instagram.Post{}, ctx.Err()
+		}
+	}
+	return p.fixtureProvider.GetPost(ctx, shortcode)
+}

@@ -42,6 +42,8 @@ var (
 const missingTTL = 30 * time.Second
 
 type site struct {
+	media                 *proxy.Handler
+	mediaRevalidations    atomic.Uint64
 	mediaUnavailable      func(string, time.Time) bool
 	accountVerdicts       *cache.Cache[error]
 	incoming              atomic.Uint64
@@ -113,6 +115,7 @@ type reelView struct {
 }
 
 type CachePolicy struct {
+	BuildRevision  string
 	MetricsToken   string
 	ClientLimits   ClientLimits
 	ProfileTTL     time.Duration
@@ -132,6 +135,7 @@ func newWebHandler(provider instagram.Provider, media *proxy.Handler, policy Cac
 		policy.LatestTTL = policy.ProfileTTL
 	}
 	s := &site{
+		media:            media,
 		mediaUnavailable: mediaUnavailable,
 		accountVerdicts:  cache.New[error](time.Minute, 4096),
 		startedAt:        time.Now(),
@@ -259,7 +263,7 @@ func (s *site) profile(w http.ResponseWriter, r *http.Request) {
 			status, data.ErrorTitle, data.Message = s.errorDetails(w, instagram.ErrNotFound)
 		} else {
 			key := username + ":" + after
-			batch, err := getMetadata(r.Context(), s.older, key, s.cachePolicy.GridTTL, s.stalePolicy, nil, func(ctx context.Context) (instagram.PostPage, error) {
+			batch, err := getMetadata(r.Context(), s.older, key, s.cachePolicy.GridTTL, s.stalePolicy, cache.LoadChecks[instagram.PostPage]{}, func(ctx context.Context) (instagram.PostPage, error) {
 				return pager.GetProfilePosts(ctx, profile, after)
 			})
 			if err != nil {
@@ -283,8 +287,12 @@ func (s *site) post(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, instagram.ErrNotFound)
 		return
 	}
-	s.posts.DiscardIf(shortcode, func(view postView) bool { return s.hasUnavailableMedia(view.media, view.loadedAt) })
-	view, err := getMetadata(r.Context(), s.posts, shortcode, s.cachePolicy.PostTTL, s.stalePolicy, func(view postView) error { return s.accountVerdict(view.post.Author) }, func(ctx context.Context) (postView, error) {
+	checks := cache.LoadChecks[postView]{
+		Validate: func(view postView) error { return s.accountVerdict(view.post.Author) },
+		Discard:  func(view postView) bool { return s.hasUnavailableMedia(view.media, view.loadedAt) },
+		OnReload: func() { s.mediaRevalidations.Add(1) },
+	}
+	view, err := getMetadata(r.Context(), s.posts, shortcode, s.cachePolicy.PostTTL, s.stalePolicy, checks, func(ctx context.Context) (postView, error) {
 		view, err := s.loadPost(ctx, shortcode)
 		if unavailableContent(err) {
 			s.profiles.latest.Invalidate(func(_ string, grid latestGrid) bool {
@@ -314,17 +322,17 @@ func (s *site) loadPost(ctx context.Context, shortcode string) (postView, error)
 	if err != nil {
 		return postView{}, err
 	}
-	media := buildMediaViews(post.Media, "gramless-"+shortcode)
+	media := s.buildMediaViews(post.Media, "gramless-"+shortcode)
 	if len(media) == 0 {
 		return postView{}, instagram.ErrUpstream
 	}
 	return postView{post: post, media: media, loadedAt: time.Now()}, nil
 }
 
-func buildMediaViews(items []instagram.Media, filename string) []mediaView {
+func (s *site) buildMediaViews(items []instagram.Media, filename string) []mediaView {
 	var media []mediaView
 	for _, item := range items {
-		if proxy.IsAllowedURL(item.URL) {
+		if s.media.AcceptTarget(item.URL) {
 			media = append(media, mediaView{Src: item.URL, Poster: item.PosterURL, Alt: item.Alt, Video: item.Video})
 		}
 	}
@@ -351,8 +359,12 @@ func (s *site) highlight(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, instagram.ErrNotFound)
 		return
 	}
-	s.highlights.DiscardIf(id, func(view reelView) bool { return s.hasUnavailableMedia(view.Media, view.loadedAt) })
-	view, err := getMetadata(r.Context(), s.highlights, id, s.cachePolicy.PostTTL, s.stalePolicy, func(view reelView) error { return s.accountVerdict(view.Owner) }, func(ctx context.Context) (reelView, error) {
+	checks := cache.LoadChecks[reelView]{
+		Validate: func(view reelView) error { return s.accountVerdict(view.Owner) },
+		Discard:  func(view reelView) bool { return s.hasUnavailableMedia(view.Media, view.loadedAt) },
+		OnReload: func() { s.mediaRevalidations.Add(1) },
+	}
+	view, err := getMetadata(r.Context(), s.highlights, id, s.cachePolicy.PostTTL, s.stalePolicy, checks, func(ctx context.Context) (reelView, error) {
 		reel, err := provider.GetHighlight(ctx, id)
 		if unavailableContent(err) {
 			s.profiles.info.Invalidate(func(_ string, profile instagram.Profile) bool {
@@ -367,7 +379,7 @@ func (s *site) highlight(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return reelView{}, err
 		}
-		return newHighlightView(reel, id)
+		return s.newHighlightView(reel, id)
 	})
 	if err == nil {
 		err = s.accountVerdict(view.Owner)
@@ -382,8 +394,8 @@ func (s *site) highlight(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func newHighlightView(reel instagram.StoryReel, id string) (reelView, error) {
-	media := buildMediaViews(reel.Media, "gramless-highlight-"+id)
+func (s *site) newHighlightView(reel instagram.StoryReel, id string) (reelView, error) {
+	media := s.buildMediaViews(reel.Media, "gramless-highlight-"+id)
 	if len(media) == 0 {
 		return reelView{}, instagram.ErrUpstream
 	}
@@ -414,7 +426,7 @@ func isTransientMetadataError(err error) bool {
 		errors.Is(err, instagram.ErrBusy) || errors.Is(err, context.DeadlineExceeded)
 }
 
-func getMetadata[T any](ctx context.Context, store *cache.Cache[T], key string, ttl time.Duration, stale cache.StalePolicy, check func(T) error, load func(context.Context) (T, error)) (T, error) {
+func getMetadata[T any](ctx context.Context, store *cache.Cache[T], key string, ttl time.Duration, stale cache.StalePolicy, checks cache.LoadChecks[T], load func(context.Context) (T, error)) (T, error) {
 	return store.GetOrLoadChecked(ctx, key, stale, func(ctx context.Context) (T, time.Duration, error) {
 		value, err := load(ctx)
 		switch {
@@ -425,7 +437,7 @@ func getMetadata[T any](ctx context.Context, store *cache.Cache[T], key string, 
 		default:
 			return value, 0, err
 		}
-	}, check)
+	}, checks)
 }
 
 func (s *site) writeError(w http.ResponseWriter, err error) {

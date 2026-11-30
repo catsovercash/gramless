@@ -99,15 +99,6 @@ func (c *Cache[T]) Store(key string, value T, err error, ttl, stale time.Duratio
 	c.set(key, value, err, ttl, stale)
 }
 
-// DiscardIf drops a retained value if it still matches, leaving any shared load in progress.
-func (c *Cache[T]) DiscardIf(key string, discard func(T) bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if entry, ok := c.get(key); ok && entry.err == nil && discard(entry.value) {
-		delete(c.entries, key)
-	}
-}
-
 // Invalidate removes matching entries and discards matching in-flight results.
 func (c *Cache[T]) Invalidate(match func(string, T) bool, err error) {
 	c.mu.Lock()
@@ -210,12 +201,19 @@ type StalePolicy struct {
 
 // GetOrLoadStale reuses a prior success only when Allow accepts the refresh error.
 func (c *Cache[T]) GetOrLoadStale(ctx context.Context, key string, policy StalePolicy, load func(context.Context) (T, time.Duration, error)) (T, error) {
-	return c.GetOrLoadChecked(ctx, key, policy, load, nil)
+	return c.GetOrLoadChecked(ctx, key, policy, load, LoadChecks[T]{})
 }
 
-// GetOrLoadChecked checks newly loaded successes under the cache lock before publication.
-func (c *Cache[T]) GetOrLoadChecked(ctx context.Context, key string, policy StalePolicy, load func(context.Context) (T, time.Duration, error), check func(T) error) (T, error) {
-	return c.getOrLoad(ctx, key, policy, load, nil, check)
+// LoadChecks allows validation before publishing a success and removal of stale media references.
+type LoadChecks[T any] struct {
+	Validate func(T) error
+	Discard  func(T) bool
+	OnReload func()
+}
+
+// GetOrLoadChecked runs checks under the cache lock. Callbacks must not call this cache.
+func (c *Cache[T]) GetOrLoadChecked(ctx context.Context, key string, policy StalePolicy, load func(context.Context) (T, time.Duration, error), checks LoadChecks[T]) (T, error) {
+	return c.getOrLoad(ctx, key, policy, load, nil, checks)
 }
 
 // LoadAndPublish coalesces a load and publishes its result only if it still owns the key.
@@ -224,12 +222,15 @@ func (c *Cache[T]) LoadAndPublish(ctx context.Context, key string, load func(con
 	return c.getOrLoad(ctx, key, StalePolicy{}, func(ctx context.Context) (T, time.Duration, error) {
 		value, err := load(ctx)
 		return value, 0, err
-	}, publish, nil)
+	}, publish, LoadChecks[T]{})
 }
 
-func (c *Cache[T]) getOrLoad(ctx context.Context, key string, policy StalePolicy, load func(context.Context) (T, time.Duration, error), publish func(T, error), check func(T) error) (T, error) {
+func (c *Cache[T]) getOrLoad(ctx context.Context, key string, policy StalePolicy, load func(context.Context) (T, time.Duration, error), publish func(T, error), checks LoadChecks[T]) (T, error) {
 	c.mu.Lock()
-	if e, ok := c.get(key); ok && c.now().Before(e.freshUntil) {
+	e, retained := c.get(key)
+	discard := retained && e.err == nil && checks.Discard != nil && checks.Discard(e.value)
+	fresh := retained && c.now().Before(e.freshUntil)
+	if fresh && !discard {
 		c.stats.Hits++
 		if e.stale {
 			c.staleHits.Add(1)
@@ -242,15 +243,21 @@ func (c *Cache[T]) getOrLoad(ctx context.Context, key string, policy StalePolicy
 		var zero T
 		return zero, err
 	}
+	if discard {
+		delete(c.entries, key)
+	}
 	call, exists := c.pending[key]
 	if exists {
 		c.stats.Shared++
 	} else {
 		c.stats.Loads++
+		if discard && fresh && checks.OnReload != nil {
+			checks.OnReload()
+		}
 		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), loadTimeout)
 		call = &pendingLoad[T]{done: make(chan struct{}), cancel: cancel, err: errIncompleteLoad}
 		c.pending[key] = call
-		go c.load(loadCtx, key, call, policy, load, publish, check)
+		go c.load(loadCtx, key, call, policy, load, publish, checks.Validate)
 	}
 	call.waiters++
 	c.mu.Unlock()

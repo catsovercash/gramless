@@ -39,6 +39,7 @@ func (auth metricsAuth) allows(r *http.Request) bool {
 }
 
 type metadataMetrics struct {
+	MediaRevalidations      uint64 `json:"media_revalidations"`
 	IncomingRequests        uint64 `json:"incoming_requests"`
 	AdmittedRequests        uint64 `json:"admitted_requests"`
 	RejectedUpstreamFetches uint64 `json:"rejected_upstream_fetches"`
@@ -57,14 +58,17 @@ type metadataMetrics struct {
 func (s *site) serveMetrics(w http.ResponseWriter, media http.Handler) {
 	admitted := s.requests.Load()
 	snapshot := struct {
+		BuildRevision    string          `json:"build_revision,omitempty"`
 		IncomingRequests uint64          `json:"incoming_requests"`
 		UptimeSeconds    int64           `json:"uptime_seconds"`
 		Metadata         metadataMetrics `json:"metadata"`
 		Media            proxy.Stats     `json:"media"`
 	}{
+		BuildRevision:    s.cachePolicy.BuildRevision,
 		IncomingRequests: s.incoming.Load(),
 		UptimeSeconds:    int64(time.Since(s.startedAt) / time.Second),
 		Metadata: metadataMetrics{
+			MediaRevalidations:    s.mediaRevalidations.Load(),
 			ClientLimitRejections: s.clientLimitRejections.Load(),
 			Requests:              admitted,
 			AdmittedRequests:      admitted,

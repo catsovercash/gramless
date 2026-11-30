@@ -4,7 +4,10 @@ WORKDIR /src
 COPY go.mod ./
 COPY cmd/ ./cmd/
 COPY internal/ ./internal/
-RUN CGO_ENABLED=0 go build -trimpath -buildvcs=false -o /gramless ./cmd/server
+ARG GRAMLESS_BUILD_REVISION
+RUN case "$GRAMLESS_BUILD_REVISION" in *[!a-zA-Z0-9._+-]*) exit 1;; esac && \
+    CGO_ENABLED=0 go build -trimpath -buildvcs=false \
+    -ldflags "-X main.buildRevision=$GRAMLESS_BUILD_REVISION" -o /gramless ./cmd/server
 
 FROM scratch
 COPY --from=build /gramless /gramless

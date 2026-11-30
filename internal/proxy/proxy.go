@@ -31,6 +31,9 @@ var (
 const mediaCooldown = time.Minute
 
 type Handler struct {
+	rejectedCDNTargets    atomic.Uint64
+	rejectedCDNRedirects  atomic.Uint64
+	rejectedReferences    atomic.Uint64
 	cdnMu                 sync.Mutex
 	cdnPreviousLimit      bool
 	cdnResumeAt           time.Time
@@ -54,6 +57,9 @@ type Handler struct {
 
 // Stats contains aggregate media proxy activity.
 type Stats struct {
+	RejectedCDNTargets      uint64 `json:"rejected_cdn_targets"`
+	RejectedCDNRedirects    uint64 `json:"rejected_cdn_redirects"`
+	RejectedReferences      uint64 `json:"rejected_media_references"`
 	IncomingRequests        uint64 `json:"incoming_requests"`
 	AdmittedUpstreamFetches uint64 `json:"admitted_upstream_fetches"`
 	RejectedUpstreamFetches uint64 `json:"rejected_upstream_fetches"`
@@ -72,6 +78,9 @@ func (h *Handler) Stats() Stats {
 	requests := h.requests.Load()
 	streamRejections := h.streamLimitRejections.Load()
 	return Stats{
+		RejectedCDNTargets:      h.rejectedCDNTargets.Load(),
+		RejectedCDNRedirects:    h.rejectedCDNRedirects.Load(),
+		RejectedReferences:      h.rejectedReferences.Load(),
 		IncomingRequests:        requests,
 		AdmittedUpstreamFetches: h.admittedFetches.Load(),
 		RejectedUpstreamFetches: streamRejections + h.cooldownRejections.Load(),
@@ -133,6 +142,7 @@ func newHandlerWithLimits(transport http.RoundTripper, limits Limits) *Handler {
 		Timeout:   90 * time.Second,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 3 || !allowed(req.URL) {
+				h.rejectedCDNRedirects.Add(1)
 				return http.ErrUseLastResponse
 			}
 			req.Header.Del("Referer")
@@ -176,6 +186,17 @@ func IsAllowedURL(raw string) bool {
 	return err == nil && allowed(target)
 }
 
+// AcceptTarget validates a provider-supplied URL and counts rejected nonempty targets.
+func (h *Handler) AcceptTarget(raw string) bool {
+	if IsAllowedURL(raw) {
+		return true
+	}
+	if raw != "" {
+		h.rejectedCDNTargets.Add(1)
+	}
+	return false
+}
+
 func allowed(u *url.URL) bool {
 	if u.Scheme != "https" || u.Opaque != "" || u.User != nil || u.Fragment != "" {
 		return false
@@ -216,6 +237,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ref := h.openReference(query.Get("ref"))
 	if ref.target == nil {
+		h.rejectedReferences.Add(1)
 		http.Error(w, "this media link is invalid or expired. reopen the post or highlight to get a new link.", http.StatusNotFound)
 		return
 	}

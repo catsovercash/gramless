@@ -29,7 +29,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Build with the Dockerfile toolchain
-        run: docker build --pull --tag gramless:ci .
+        run: docker build --pull --build-arg GRAMLESS_BUILD_REVISION="$GITHUB_SHA" --tag gramless:ci .
       - name: Boot the image and check the homepage
         shell: bash
         run: |

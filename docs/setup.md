@@ -103,3 +103,9 @@ when the CDN rejects a media URL with HTTP 403, 404, or 410, reopening the affec
 ### instance privacy policy
 
 publish your instance’s logging and retention policy beside its entry in `INSTANCES.md` or on the instance’s own website. describe which request fields are recorded by the app, hosting service, reverse proxy, or CDN, who can access them, and how long they are kept. the general `/-/about` page describes gramless and the information those services can see.
+
+### beta diagnostics
+
+response percentiles are upper bounds from fixed timing buckets for upstream response headers. a percentile is null with no samples or when its bucket exceeds 120 seconds. `rejected_cdn_targets` counts provider-supplied media URLs rejected by the viewer or proxy. `rejected_cdn_redirects` counts redirects stopped by the proxy’s validation or hop limit. `rejected_media_references` counts invalid or expired Gramless references. `media_revalidations` counts fresh metadata reloads triggered by CDN failures, once per shared load.
+
+set `GRAMLESS_BUILD_REVISION` at Docker build time to publish the source commit in `build_revision`. for Compose, set it in `.env` before building. standalone builds use embedded Go build metadata when available.

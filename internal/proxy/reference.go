@@ -62,7 +62,7 @@ func (h *Handler) DownloadReference(raw, name string) string {
 }
 
 func (h *Handler) issueReference(raw string, preview bool, downloadName string, until time.Time) string {
-	if !IsAllowedURL(raw) {
+	if !h.AcceptTarget(raw) {
 		return ""
 	}
 	expires := h.now().Add(referenceTTL)

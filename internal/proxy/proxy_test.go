@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"encoding/json"
 	"io"
 	"mime"
 	"net/http"
@@ -430,6 +431,31 @@ func TestUnavailableCDNMediaReturnsRefreshGuidance(t *testing.T) {
 		}
 		if w.Code != 410 || !strings.Contains(w.Body.String(), "fresh link") || strings.Contains(w.Body.String(), "upstream details") {
 			t.Fatalf("CDN %d: got %d %q", status, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestMediaRejectionMetricsKeepReasonsSeparate(t *testing.T) {
+	h := newHandler(transportFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": {"https://example.test/private"}}, Body: http.NoBody}, nil
+	}))
+	if link := h.Reference("https://example.test/media", false); link != "" {
+		t.Fatal("invalid CDN target got a reference")
+	}
+	for _, path := range []string{"/proxy?ref=broken", h.Reference("https://a.fbcdn.net/image.jpg", false)} {
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, nil))
+	}
+	data, err := json.Marshal(h.Stats())
+	var stats map[string]any
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &stats); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"rejected_cdn_targets", "rejected_cdn_redirects", "rejected_media_references"} {
+		if stats[key] != float64(1) {
+			t.Errorf("%s = %v, want 1", key, stats[key])
 		}
 	}
 }

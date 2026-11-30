@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -15,6 +16,26 @@ import (
 	"gramless/internal/proxy"
 	"gramless/internal/web"
 )
+
+// buildRevision can be set by the Docker build when VCS files are unavailable.
+var buildRevision string
+
+func deployedRevision() string {
+	if buildRevision != "" {
+		return buildRevision
+	}
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, setting := range info.Settings {
+			if setting.Key == "vcs.revision" {
+				return setting.Value
+			}
+		}
+		if info.Main.Version != "(devel)" {
+			return info.Main.Version
+		}
+	}
+	return ""
+}
 
 func positiveIntEnv(name string, bits int) int64 {
 	value := os.Getenv(name)
@@ -46,6 +67,7 @@ func metadataCachePolicy() web.CachePolicy {
 		profile, latest, grid, post = legacy, legacy, legacy, legacy
 	}
 	return web.CachePolicy{
+		BuildRevision:  deployedRevision(),
 		MetricsToken:   os.Getenv("METRICS_TOKEN"),
 		TrustedProxies: trustedProxies(),
 		ClientLimits:   web.ClientLimits{Requests: int(positiveIntEnv("CLIENT_REQUESTS_PER_MINUTE", strconv.IntSize)), Concurrency: int(positiveIntEnv("CLIENT_MAX_CONCURRENT_REQUESTS", strconv.IntSize))},
