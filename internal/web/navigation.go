@@ -6,6 +6,14 @@ import (
 	"strings"
 )
 
+func profilePageURL(username, cursor string) string {
+	page := url.URL{Path: "/" + username, Fragment: "posts"}
+	if cursor != "" {
+		page.RawQuery = url.Values{"after": {cursor}}.Encode()
+	}
+	return page.String()
+}
+
 func profileViewerLink(path, username, after string) string {
 	q := url.Values{"from": {username}}
 	if after != "" {

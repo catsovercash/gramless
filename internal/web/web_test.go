@@ -415,7 +415,8 @@ func TestOlderPostsLinkLoadsAndCachesOnePage(t *testing.T) {
 	h := New(provider, proxy.New(), testCachePolicy)
 
 	first := testRequest(h, "/sample")
-	if first.Code != 200 || provider.pageCalls != 0 || !strings.Contains(first.Body.String(), ">next page</a>") {
+	if first.Code != 200 || provider.pageCalls != 0 || !strings.Contains(first.Body.String(), `<h2 id="posts">posts</h2>`) ||
+		!strings.Contains(first.Body.String(), `rel="next"`) || strings.Contains(first.Body.String(), `rel="prev"`) {
 		t.Fatalf("initial profile: status %d, paging calls %d, body %s", first.Code, provider.pageCalls, first.Body)
 	}
 	olderPath := olderPostsLink(t, first)
@@ -424,8 +425,8 @@ func TestOlderPostsLinkLoadsAndCachesOnePage(t *testing.T) {
 		older := testRequest(h, path)
 		body := older.Body.String()
 		if older.Code != 200 || !strings.Contains(body, `href="/p/OlderPost12?`) ||
-			!strings.Contains(body, ">next page</a>") ||
-			strings.Contains(body, `href="/sample#posts"`) ||
+			!strings.Contains(body, `rel="next"`) ||
+			!strings.Contains(body, `rel="prev" href="/sample#posts"`) ||
 			strings.Contains(body, "newest posts") ||
 			strings.Contains(body, `href="/p/AbCdEf12345?`) || strings.Contains(body, "<script") {
 			t.Fatalf("older profile: status %d, body %s", older.Code, body)
@@ -437,7 +438,8 @@ func TestOlderPostsLinkLoadsAndCachesOnePage(t *testing.T) {
 	}
 	last := testRequest(h, lastPath)
 	if last.Code != 200 || provider.pageCalls != 2 || !strings.Contains(last.Body.String(), `href="/p/LastPost123?`) ||
-		strings.Contains(last.Body.String(), `rel="next"`) {
+		strings.Contains(last.Body.String(), `rel="next"`) ||
+		!strings.Contains(last.Body.String(), `rel="prev" href="`+olderPath+`#posts"`) {
 		t.Fatalf("last batch: status %d, paging calls %d, body %s", last.Code, provider.pageCalls, last.Body)
 	}
 }
@@ -512,7 +514,7 @@ func TestProfileShowsBioWhenGridIsUnavailable(t *testing.T) {
 	h := New(&fixtureProvider{postsUnavailable: true}, proxy.New(), testCachePolicy)
 	w := testRequest(h, "/sample")
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "&lt;script&gt;x&lt;/script&gt;") ||
-		!strings.Contains(w.Body.String(), "recent posts are temporarily unavailable.") {
+		!strings.Contains(w.Body.String(), "posts are temporarily unavailable.") {
 		t.Fatalf("partial profile: status %d, body %s", w.Code, w.Body)
 	}
 }

@@ -34,11 +34,6 @@
         {{if activeStory .LatestStoryAt}}<a class="profile-story" id="profile-story" href="{{viewerLink (printf "/stories/%s" .Username) .Username $.ProfileAfter}}">view story</a>{{end}}
       </div>
     </div>
-    <dl class="counts">
-      <div><dt>posts</dt><dd>{{count .PostCount}}</dd></div>
-      <div><dt>followers</dt><dd>{{count .FollowerCount}}</dd></div>
-      <div><dt>following</dt><dd>{{count .FollowingCount}}</dd></div>
-    </dl>
     {{if .Bio}}<p class="prose">{{.Bio}}</p>{{end}}
     {{with .BioLinks}}
       {{if eq (len .) 1}}
@@ -52,6 +47,11 @@
       </details>
       {{end}}
     {{end}}
+    <dl class="counts">
+      <div><dt>posts</dt><dd>{{count .PostCount}}</dd></div>
+      <div><dt>followers</dt><dd>{{count .FollowerCount}}</dd></div>
+      <div><dt>following</dt><dd>{{count .FollowingCount}}</dd></div>
+    </dl>
   </section>
   {{with .Highlights}}
   <section class="highlights" aria-labelledby="highlights-title">
@@ -67,7 +67,7 @@
   </section>
   {{end}}
   <section aria-labelledby="posts">
-    <h2 id="posts">{{if $.OlderPage}}older posts{{else}}recent posts{{end}}</h2>
+    <h2 id="posts">posts</h2>
     {{if $.Message}}
     <p class="muted" role="alert"><strong>{{$.ErrorTitle}}.</strong> {{$.Message}}</p>
     {{else if .Posts}}
@@ -81,33 +81,34 @@
       </li>
       {{end}}
     </ul>
-    {{else if and .PostsUnavailable (not $.OlderPage)}}<p class="muted">recent posts are temporarily unavailable.</p>
+    {{else if and .PostsUnavailable (not $.OlderPage)}}<p class="muted">posts are temporarily unavailable.</p>
     {{else if $.OlderPage}}<p class="muted">no more public posts are available.</p>
-    {{else}}<p class="muted">no recent public posts are available.</p>{{end}}
-    {{if $.NextPageURL}}
-    <nav class="post-pages" aria-label="profile posts">
-      <a class="next-page" rel="next" href="{{$.NextPageURL}}">next page</a>
+    {{else}}<p class="muted">no public posts are available.</p>{{end}}
+    {{if or $.PreviousPageURL $.NextPageURL}}
+    <nav class="post-pages" aria-label="profile pages">
+      {{if $.PreviousPageURL}}<a rel="prev" href="{{$.PreviousPageURL}}" aria-label="previous page">&lt;</a>
+      {{else}}<button type="button" disabled aria-label="previous page">&lt;</button>{{end}}
+      {{if $.NextPageURL}}<a rel="next" href="{{$.NextPageURL}}" aria-label="next page">&gt;</a>
+      {{else}}<button type="button" disabled aria-label="next page">&gt;</button>{{end}}
     </nav>
     {{end}}
   </section>
   {{end}}
 {{else if .Reel}}
   <article class="post story-reel">
-    {{template "viewer-back" .BackURL}}
     <header class="post-heading">
       <h1>{{.Reel.Title}}</h1>
       {{if username .Reel.Owner}}<a class="muted" href="/{{.Reel.Owner}}">@{{.Reel.Owner}}</a>{{end}}
     </header>
-    {{template "media-gallery" .Reel.Media}}
+    {{template "media-viewer" .}}
   </article>
 {{else if .Post}}
   <article class="post">
-    {{template "viewer-back" .BackURL}}
     <header class="post-heading">
       <h1>{{if username .Post.Author}}<a href="/{{.Post.Author}}">@{{.Post.Author}}</a>{{else}}post{{end}}</h1>
       {{if not .Post.Timestamp.IsZero}}<time class="muted" datetime="{{.Post.Timestamp.UTC.Format "2006-01-02T15:04:05Z"}}">{{formatTime .Post.Timestamp}}</time>{{end}}
     </header>
-    {{template "media-gallery" .Media}}
+    {{template "media-viewer" .}}
     {{with .Post}}
     {{if .Caption}}<p class="prose">{{.Caption}}</p>{{end}}
     {{if or .LikeCount .CommentCount}}
@@ -135,6 +136,13 @@
 {{else}}
 <a class="profile-back" href="/" aria-label="back to search">&lt;</a>
 {{end}}
+{{end}}
+
+{{define "media-viewer"}}
+<div class="media-viewer">
+  {{template "viewer-back" .BackURL}}
+  {{if .Reel}}{{template "media-gallery" .Reel.Media}}{{else}}{{template "media-gallery" .Media}}{{end}}
+</div>
 {{end}}
 
 {{define "media-gallery"}}

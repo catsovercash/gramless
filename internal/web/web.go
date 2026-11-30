@@ -45,6 +45,7 @@ type site struct {
 	provider    instagram.Provider
 	profiles    *cache.Cache[instagram.Profile]
 	older       *cache.Cache[instagram.PostPage]
+	pageParents *cache.Cache[string]
 	posts       *cache.Cache[postView]
 	highlights  *cache.Cache[reelView]
 	stories     *cache.Cache[reelView]
@@ -58,6 +59,7 @@ type site struct {
 type pageData struct {
 	Title, Message, Query string
 	NextPageURL           string
+	PreviousPageURL       string
 	ProfileAfter          string
 	BackURL               string
 	ErrorTitle            string
@@ -110,6 +112,7 @@ func New(provider instagram.Provider, media *proxy.Handler, policy CachePolicy) 
 		provider:    provider,
 		profiles:    cache.New[instagram.Profile](policy.ProfileTTL, 512),
 		older:       cache.New[instagram.PostPage](policy.GridTTL, 512),
+		pageParents: cache.New[string](time.Hour, 2048),
 		posts:       cache.New[postView](policy.PostTTL, 512),
 		highlights:  cache.New[reelView](policy.PostTTL, 128),
 		stories:     cache.New[reelView](time.Minute, 128),
@@ -175,7 +178,7 @@ func (s *site) profile(w http.ResponseWriter, r *http.Request) {
 	if token != "" {
 		after = s.readCursor(username, token)
 		if after == "" {
-			s.render(w, http.StatusBadRequest, pageData{Title: "invalid page", Message: "open the profile and select next page."})
+			s.render(w, http.StatusBadRequest, pageData{Title: "invalid page", Message: "open the profile and use the arrows below the posts."})
 			return
 		}
 		if r.Method == http.MethodHead {
@@ -197,6 +200,8 @@ func (s *site) profile(w http.ResponseWriter, r *http.Request) {
 	next := profile.NextCursor
 	if after != "" {
 		data.OlderPage = true
+		parent, _ := s.pageParents.Get(token)
+		data.PreviousPageURL = profilePageURL(username, parent)
 		next = ""
 		if !canPage {
 			status, data.ErrorTitle, data.Message = s.errorDetails(w, instagram.ErrNotFound)
@@ -213,8 +218,9 @@ func (s *site) profile(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if canPage && next != after && instagram.ValidCursor(next) {
-		token := s.signCursor(username, next) + "." + next
-		data.NextPageURL = "/" + username + "?after=" + url.QueryEscape(token) + "#posts"
+		nextToken := s.signCursor(username, next) + "." + next
+		s.pageParents.Set(nextToken, token)
+		data.NextPageURL = profilePageURL(username, nextToken)
 	}
 	s.render(w, status, data)
 }
