@@ -31,7 +31,7 @@
       <div>
         <h1 id="profile-title">{{if .DisplayName}}{{.DisplayName}}{{else}}@{{.Username}}{{end}}</h1>
         {{if .DisplayName}}<p class="muted handle">@{{.Username}}</p>{{end}}
-        {{if activeStory .LatestStoryAt}}<a class="profile-story" href="/stories/{{.Username}}">view story</a>{{end}}
+        {{if activeStory .LatestStoryAt}}<a class="profile-story" id="profile-story" href="{{viewerLink (printf "/stories/%s" .Username) .Username $.ProfileAfter}}">view story</a>{{end}}
       </div>
     </div>
     <dl class="counts">
@@ -51,7 +51,7 @@
     <h2 id="highlights-title">highlights</h2>
     <ul>
       {{range .}}
-      <li><a href="/stories/highlights/{{.ID}}">
+      <li><a id="highlight-{{.ID}}" href="{{viewerLink (printf "/stories/highlights/%s" .ID) $.Profile.Username $.ProfileAfter}}">
         {{with previewURL .CoverURL}}<img src="{{.}}" alt="" loading="lazy">{{end}}
         <span>{{if .Title}}{{.Title}}{{else}}highlight{{end}}</span>
       </a></li>
@@ -67,7 +67,7 @@
     <ul class="grid">
       {{range .Posts}}
       <li>
-        <a class="tile" href="/p/{{.Shortcode}}" aria-label="{{if .Carousel}}carousel{{else if .Video}}video{{else}}post{{end}} {{.Shortcode}}{{if .Alt}}. {{.Alt}}{{end}}">
+        <a class="tile" id="post-{{.Shortcode}}" href="{{viewerLink (printf "/p/%s" .Shortcode) $.Profile.Username $.ProfileAfter}}" aria-label="{{if .Carousel}}carousel{{else if .Video}}video{{else}}post{{end}} {{.Shortcode}}{{if .Alt}}. {{.Alt}}{{end}}">
           {{with previewURL .ThumbnailURL}}<img src="{{.}}" alt="" loading="lazy" decoding="async">{{else}}<span class="tile-fallback">view post</span>{{end}}
           {{if .Carousel}}<span class="tile-type" aria-hidden="true">carousel</span>{{else if .Video}}<span class="tile-type" aria-hidden="true">video</span>{{end}}
         </a>
@@ -86,6 +86,7 @@
   {{end}}
 {{else if .Reel}}
   <article class="post story-reel">
+    {{template "viewer-back" .BackURL}}
     <header class="post-heading">
       <h1>{{.Reel.Title}}</h1>
       {{if username .Reel.Owner}}<a class="muted" href="/{{.Reel.Owner}}">@{{.Reel.Owner}}</a>{{end}}
@@ -94,6 +95,7 @@
   </article>
 {{else if .Post}}
   <article class="post">
+    {{template "viewer-back" .BackURL}}
     <header class="post-heading">
       <h1>{{if username .Post.Author}}<a href="/{{.Post.Author}}">@{{.Post.Author}}</a>{{else}}post{{end}}</h1>
       {{if not .Post.Timestamp.IsZero}}<time class="muted" datetime="{{.Post.Timestamp.UTC.Format "2006-01-02T15:04:05Z"}}">{{formatTime .Post.Timestamp}}</time>{{end}}
@@ -113,12 +115,20 @@
   <section class="error" aria-labelledby="error-title">
     <h1 id="error-title">{{.Title}}</h1>
     <p class="muted">{{.Message}}</p>
-    <a href="/">back to search</a>
+    {{if .BackURL}}{{template "viewer-back" .BackURL}}{{else}}<a href="/">back to search</a>{{end}}
   </section>
 {{end}}
 </main>
 </body>
 </html>
+
+{{define "viewer-back"}}
+{{if .}}
+<a class="profile-back" href="{{.}}"><span aria-hidden="true">‹</span> back to profile</a>
+{{else}}
+<a class="profile-back" href="/"><span aria-hidden="true">‹</span> back to search</a>
+{{end}}
+{{end}}
 
 {{define "media-gallery"}}
     {{if gt (len .) 1}}

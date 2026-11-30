@@ -107,7 +107,21 @@ main.shell { padding-block: clamp(1.5rem, 5vw, 3rem); }
 }
 .next-page:hover, .download-action > a:hover { background: var(--border); }
 
+.tile[id], .profile-story[id], .highlights a[id] { scroll-margin-top: 1rem; }
 .post { max-width: 42rem; margin-inline: auto; }
+.profile-back {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  min-height: 2.75rem;
+  margin-bottom: 1rem;
+  padding: .4rem .75rem;
+  border: 1px solid var(--border);
+  border-radius: .4rem;
+  background: var(--surface);
+  text-decoration: none;
+}
+.profile-back:hover { background: var(--border); }
 .post-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .4rem 1rem; margin-bottom: 1rem; }
 .post-heading h1 { font-size: 1.35rem; overflow-wrap: anywhere; }
 .post-heading time { font-size: .88rem; }

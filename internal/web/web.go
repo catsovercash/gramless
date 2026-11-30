@@ -58,6 +58,8 @@ type site struct {
 type pageData struct {
 	Title, Message, Query string
 	NextPageURL           string
+	ProfileAfter          string
+	BackURL               string
 	ErrorTitle            string
 	Home, OlderPage       bool
 	Profile               *instagram.Profile
@@ -95,6 +97,7 @@ func New(provider instagram.Provider, media *proxy.Handler, policy CachePolicy) 
 		page: template.Must(template.New("page").Funcs(template.FuncMap{
 			"styleURL":    func() string { return styleURL },
 			"iconURL":     func() string { return iconURL },
+			"viewerLink":  profileViewerLink,
 			"mediaURL":    media.ReferenceUntil,
 			"activeStory": func(timestamp time.Time) bool { return instagram.ActiveStory(timestamp, time.Now()) },
 			"previewURL":  func(raw string) string { return media.Reference(raw, true) },
@@ -167,7 +170,8 @@ func (s *site) profile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var after string
-	if token := r.URL.Query().Get("after"); token != "" {
+	token := r.URL.Query().Get("after")
+	if token != "" {
 		after = s.readCursor(username, token)
 		if after == "" {
 			s.render(w, http.StatusBadRequest, pageData{Title: "invalid page", Message: "open the profile and select next page."})
@@ -187,7 +191,7 @@ func (s *site) profile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pager, canPage := s.provider.(instagram.ProfilePostsProvider)
-	data := pageData{Title: "@" + profile.Username, Profile: &profile}
+	data := pageData{Title: "@" + profile.Username, Profile: &profile, ProfileAfter: token}
 	status := http.StatusOK
 	next := profile.NextCursor
 	if after != "" {
@@ -225,10 +229,10 @@ func (s *site) post(w http.ResponseWriter, r *http.Request) {
 		return s.loadPost(ctx, shortcode)
 	})
 	if err != nil {
-		s.writeError(w, err)
+		s.writeErrorWithBack(w, err, s.viewerBackURL(r, "", "post-"+shortcode))
 		return
 	}
-	s.render(w, http.StatusOK, pageData{Title: "post " + shortcode, Post: &view.post, Media: view.media})
+	s.render(w, http.StatusOK, pageData{Title: "post " + shortcode, Post: &view.post, Media: view.media, BackURL: s.viewerBackURL(r, view.post.Author, "post-"+shortcode)})
 }
 
 func (s *site) loadPost(ctx context.Context, shortcode string) (postView, error) {
@@ -282,10 +286,10 @@ func (s *site) highlight(w http.ResponseWriter, r *http.Request) {
 		return newReelView(reel, "highlight")
 	})
 	if err != nil {
-		s.writeError(w, err)
+		s.writeErrorWithBack(w, err, s.viewerBackURL(r, "", "highlight-"+id))
 		return
 	}
-	s.render(w, http.StatusOK, pageData{Title: view.Title, Reel: &view})
+	s.render(w, http.StatusOK, pageData{Title: view.Title, Reel: &view, BackURL: s.viewerBackURL(r, view.Owner, "highlight-"+id)})
 }
 
 func (s *site) story(w http.ResponseWriter, r *http.Request) {
@@ -312,10 +316,10 @@ func (s *site) story(w http.ResponseWriter, r *http.Request) {
 		return view, ttl, err
 	})
 	if err != nil {
-		s.writeError(w, err)
+		s.writeErrorWithBack(w, err, s.viewerBackURL(r, username, "profile-story"))
 		return
 	}
-	s.render(w, http.StatusOK, pageData{Title: view.Title, Reel: &view})
+	s.render(w, http.StatusOK, pageData{Title: view.Title, Reel: &view, BackURL: s.viewerBackURL(r, view.Owner, "profile-story")})
 }
 
 func newReelView(reel instagram.StoryReel, fallback string) (reelView, error) {
@@ -356,8 +360,12 @@ func getMetadata[T any](ctx context.Context, store *cache.Cache[T], key string, 
 }
 
 func (s *site) writeError(w http.ResponseWriter, err error) {
+	s.writeErrorWithBack(w, err, "")
+}
+
+func (s *site) writeErrorWithBack(w http.ResponseWriter, err error, back string) {
 	status, title, message := s.errorDetails(w, err)
-	s.render(w, status, pageData{Title: title, Message: message})
+	s.render(w, status, pageData{Title: title, Message: message, BackURL: back})
 }
 
 func (s *site) errorDetails(w http.ResponseWriter, err error) (status int, title, message string) {

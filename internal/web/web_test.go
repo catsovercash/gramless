@@ -284,7 +284,7 @@ func TestRendersLocalMediaAndCachesProfiles(t *testing.T) {
 	provider := &fixtureProvider{}
 	h := New(provider, proxy.New(), testCachePolicy)
 	for path, fragments := range map[string][]string{
-		"/sample":        {`href="/p/AbCdEf12345"`, `/proxy?ref=`, `&lt;script&gt;x&lt;/script&gt;`, `<link rel="icon" type="image/svg+xml" href="/static/gramless.svg?v=`, `<a href="/">gramless</a>`},
+		"/sample":        {`href="/p/AbCdEf12345?from=sample"`, `/proxy?ref=`, `&lt;script&gt;x&lt;/script&gt;`, `<link rel="icon" type="image/svg+xml" href="/static/gramless.svg?v=`, `<a href="/">gramless</a>`},
 		"/SAMPLE":        {`@sample`, `/proxy?ref=`},
 		"/p/AbCdEf12345": {`<video controls`, `/proxy?ref=`, `datetime="2023-11-14T22:13:20Z"`, "nov 14, 2023 · 22:13 utc", "Hello"},
 		"/":              {`<title>gramless</title>`, `<link rel="icon" type="image/svg+xml" href="/static/gramless.svg?v=`, `<h1 id="home-title"><img class="home-logo" src="/static/gramless.svg?v=`, `alt="gramless"`, `<input`, `href="/static/style.css?v=`},
@@ -420,11 +420,11 @@ func TestOlderPostsLinkLoadsAndCachesOnePage(t *testing.T) {
 	for _, path := range []string{olderPath, strings.Replace(olderPath, "/sample?", "/SAMPLE?", 1)} {
 		older := testRequest(h, path)
 		body := older.Body.String()
-		if older.Code != 200 || !strings.Contains(body, `href="/p/OlderPost12"`) ||
+		if older.Code != 200 || !strings.Contains(body, `href="/p/OlderPost12?`) ||
 			!strings.Contains(body, ">next page</a>") ||
 			strings.Contains(body, `href="/sample#posts"`) ||
 			strings.Contains(body, "newest posts") ||
-			strings.Contains(body, `href="/p/AbCdEf12345"`) || strings.Contains(body, "<script") {
+			strings.Contains(body, `href="/p/AbCdEf12345?`) || strings.Contains(body, "<script") {
 			t.Fatalf("older profile: status %d, body %s", older.Code, body)
 		}
 		lastPath = olderPostsLink(t, older)
@@ -433,7 +433,7 @@ func TestOlderPostsLinkLoadsAndCachesOnePage(t *testing.T) {
 		t.Fatalf("upstream calls: %d profiles, %d older pages", provider.profileCalls, provider.pageCalls)
 	}
 	last := testRequest(h, lastPath)
-	if last.Code != 200 || provider.pageCalls != 2 || !strings.Contains(last.Body.String(), `href="/p/LastPost123"`) ||
+	if last.Code != 200 || provider.pageCalls != 2 || !strings.Contains(last.Body.String(), `href="/p/LastPost123?`) ||
 		strings.Contains(last.Body.String(), `rel="next"`) {
 		t.Fatalf("last batch: status %d, paging calls %d, body %s", last.Code, provider.pageCalls, last.Body)
 	}
@@ -533,13 +533,14 @@ func (*highlightsFixture) GetHighlight(_ context.Context, id string) (instagram.
 func TestPublicHighlightRendersThroughMediaProxy(t *testing.T) {
 	h := New(&highlightsFixture{}, proxy.New(), testCachePolicy)
 	profile := testRequest(h, "/sample")
-	if profile.Code != http.StatusOK || !strings.Contains(profile.Body.String(), `href="/stories/highlights/100123"`) {
+	if profile.Code != http.StatusOK || !strings.Contains(profile.Body.String(), `href="/stories/highlights/100123?from=sample"`) {
 		t.Fatalf("profile did not link to the highlight, status %d", profile.Code)
 	}
-	w := testRequest(h, "/stories/highlights/100123")
+	w := testRequest(h, viewerLink(t, profile, "/stories/highlights/100123?"))
 	body := w.Body.String()
 	if w.Code != http.StatusOK || !strings.Contains(body, "<h1>Launch</h1>") ||
 		!strings.Contains(body, `aria-label="media carousel"`) || !strings.Contains(body, `src="/proxy?ref=`) ||
+		!strings.Contains(body, `class="profile-back" href="/sample#highlight-100123"`) ||
 		strings.Contains(body, "download video") || strings.Contains(body, "fbcdn.net") {
 		t.Fatalf("highlight response %d: %s", w.Code, body)
 	}
@@ -566,16 +567,19 @@ func TestActiveStoryLinkAndUnavailableState(t *testing.T) {
 	p := &storiesFixture{timestamp: time.Now().Add(-time.Hour), storyErr: instagram.ErrStoryUnavailable}
 	h := New(p, proxy.New(), testCachePolicy)
 	profile := testRequest(h, "/sample")
-	if !strings.Contains(profile.Body.String(), `href="/stories/sample">view story</a>`) {
+	if !strings.Contains(profile.Body.String(), `href="/stories/sample?from=sample">view story</a>`) {
 		t.Fatal("active story is missing its link")
 	}
-	if w := testRequest(h, "/stories/sample"); w.Code != http.StatusNotFound ||
+	storyPath := viewerLink(t, profile, "/stories/sample?")
+	if w := testRequest(h, storyPath); w.Code != http.StatusNotFound ||
+		!strings.Contains(w.Body.String(), `class="profile-back" href="/sample#profile-story"`) ||
 		!strings.Contains(w.Body.String(), "instagram did not make this story available to logged-out visitors.") {
 		t.Fatalf("unavailable story returned %d: %s", w.Code, w.Body)
 	}
 	p.storyErr = nil
 	h = New(p, proxy.New(), testCachePolicy)
-	if w := testRequest(h, "/stories/sample"); w.Code != http.StatusOK ||
+	if w := testRequest(h, storyPath); w.Code != http.StatusOK ||
+		!strings.Contains(w.Body.String(), `class="profile-back" href="/sample#profile-story"`) ||
 		!strings.Contains(w.Body.String(), `src="/proxy?ref=`) || strings.Contains(w.Body.String(), "download photo") {
 		t.Fatalf("active story returned %d: %s", w.Code, w.Body)
 	}
@@ -590,9 +594,60 @@ func TestFormerProfileTabsUseThePostsGrid(t *testing.T) {
 	h := New(&fixtureProvider{}, proxy.New(), testCachePolicy)
 	for _, path := range []string{"/sample", "/sample?tab=reels", "/sample?tab=tagged"} {
 		w := testRequest(h, path)
-		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `href="/p/AbCdEf12345"`) ||
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `href="/p/AbCdEf12345?from=sample"`) ||
 			strings.Contains(w.Body.String(), `class="profile-tabs"`) {
 			t.Errorf("%s returned %d and did not show the shared posts grid", path, w.Code)
+		}
+	}
+}
+
+func viewerLink(t *testing.T, w *httptest.ResponseRecorder, pathPrefix string) string {
+	t.Helper()
+	match := regexp.MustCompile(`href="(` + regexp.QuoteMeta(pathPrefix) + `[^"]*)"`).FindStringSubmatch(w.Body.String())
+	if len(match) != 2 {
+		t.Fatalf("no link for %q in response %d", pathPrefix, w.Code)
+	}
+	return html.UnescapeString(match[1])
+}
+
+func TestViewerBackLinkRestoresOlderProfilePageAndTile(t *testing.T) {
+	provider := &pagingFixture{}
+	h := New(provider, proxy.New(), testCachePolicy)
+	olderPath := olderPostsLink(t, testRequest(h, "/sample"))
+	grid := testRequest(h, olderPath)
+	if !strings.Contains(grid.Body.String(), `id="post-OlderPost12"`) {
+		t.Fatal("older post lacked a return anchor")
+	}
+	post := testRequest(h, viewerLink(t, grid, "/p/OlderPost12?"))
+	back := viewerLink(t, post, "/sample?after=")
+	if post.Code != http.StatusOK || back != olderPath+"#post-OlderPost12" {
+		t.Fatalf("post returned %d and back path %q, want %q", post.Code, back, olderPath+"#post-OlderPost12")
+	}
+	returned := testRequest(h, strings.SplitN(back, "#", 2)[0])
+	if returned.Code != http.StatusOK || !strings.Contains(returned.Body.String(), `id="post-OlderPost12"`) || provider.pageCalls != 1 {
+		t.Fatalf("return to older posts returned %d, with %d provider fetches", returned.Code, provider.pageCalls)
+	}
+}
+
+func TestViewerBackLinkRejectsUntrustedProfileAndCursor(t *testing.T) {
+	h := New(&pagingFixture{}, proxy.New(), testCachePolicy)
+	olderPath := olderPostsLink(t, testRequest(h, "/sample"))
+	older, err := url.Parse(olderPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		query string
+		want  string
+	}{
+		{"", "/sample"},
+		{"?from=https%3A%2F%2Fexample.test", "/sample"},
+		{"?from=other&after=" + url.QueryEscape(older.Query().Get("after")), "/other#post-AbCdEf12345"},
+	} {
+		w := testRequest(h, "/p/AbCdEf12345"+tc.query)
+		if w.Code != http.StatusOK ||
+			!strings.Contains(w.Body.String(), `class="profile-back" href="`+tc.want+`"`) {
+			t.Errorf("post with query %q returned %d and lacked safe back link %q", tc.query, w.Code, tc.want)
 		}
 	}
 }
