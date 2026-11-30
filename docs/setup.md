@@ -4,6 +4,8 @@ the docker compose service publishes port 8080 on the host’s loopback interfac
 
 ## configuration
 
+for docker compose, copy `.env.example` to `.env` next to `compose.yaml` and edit the values there. apply changes with `docker compose up -d`. shell environment variables take precedence over `.env`. for a standalone binary, export the variables in the shell or set them in the service manager.
+
 | variable | default | purpose |
 | --- | --- | --- |
 | `PORT` | `8080` | http port when running the go server directly |
@@ -22,7 +24,7 @@ the docker compose service publishes port 8080 on the host’s loopback interfac
 | `USER_AGENT` | desktop browser user agent | optional override for instagram metadata requests |
 | `MEDIA_MAX_STREAMS` | `16` | concurrent upstream media requests per instance |
 | `MEDIA_MAX_TRANSFER_BYTES` | `67108864` (64 mib) | maximum body bytes per upstream media response |
-| `HTTP_PROXY` | direct | optional http(s) proxy for instagram metadata. media uses direct connections with public ip validation. |
+| `HTTP_PROXY` | direct | optional http(s) proxy for instagram metadata. set `GRAMLESS_HTTP_PROXY` in Compose. media uses direct connections with public ip validation. |
 
 instagram sees the instance’s outbound ip. if you host gramless on your home connection, that is usually your home public ip. public instance operators can see incoming requests. sponsored posts published by an account can still appear in its public grid.
 
