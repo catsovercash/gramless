@@ -51,12 +51,24 @@
       <div><dt>following</dt><dd>{{count .FollowingCount}}</dd></div>
     </dl>
   </section>
-  {{with .Highlights}}
-  <section class="highlights" aria-labelledby="highlights-title">
-    <h2 id="highlights-title">highlights</h2>
+  {{with $.Highlights.Items}}
+  <section class="highlights" id="highlights" aria-labelledby="highlights-title">
+    <div class="highlights-heading">
+      <h2 id="highlights-title">highlights</h2>
+      {{with $.Highlights}}
+      {{if or .PreviousURL .NextURL}}
+      <nav class="page-arrows" aria-label="highlight pages">
+        {{if .PreviousURL}}<a href="{{.PreviousURL}}" aria-label="previous highlights"><span aria-hidden="true">‹</span></a>
+        {{else}}<button type="button" disabled aria-label="previous highlights"><span aria-hidden="true">‹</span></button>{{end}}
+        {{if .NextURL}}<a href="{{.NextURL}}" aria-label="next highlights"><span aria-hidden="true">›</span></a>
+        {{else}}<button type="button" disabled aria-label="next highlights"><span aria-hidden="true">›</span></button>{{end}}
+      </nav>
+      {{end}}
+      {{end}}
+    </div>
     <ul>
       {{range .}}
-      <li><a id="highlight-{{.ID}}" href="{{viewerLink (printf "/stories/highlights/%s" .ID) $.Profile.Username $.ProfileAfter}}">
+      <li><a id="highlight-{{.ID}}" href="{{viewerLink (printf "/stories/highlights/%s" .ID) $.Profile.Username $.ProfileAfter $.Highlights.Number}}">
         {{with previewURL .CoverURL}}<img src="{{.}}" alt="" loading="lazy">{{end}}
         <span>{{if .Title}}{{.Title}}{{else}}highlight{{end}}</span>
       </a></li>
@@ -72,7 +84,7 @@
     <ul class="grid">
       {{range .Posts}}
       <li>
-        <a class="tile" id="post-{{.Shortcode}}" href="{{viewerLink (printf "/p/%s" .Shortcode) $.Profile.Username $.ProfileAfter}}" aria-label="{{if .Carousel}}carousel{{else if .Video}}video{{else}}post{{end}} {{.Shortcode}}{{if .Alt}}. {{.Alt}}{{end}}">
+        <a class="tile" id="post-{{.Shortcode}}" href="{{viewerLink (printf "/p/%s" .Shortcode) $.Profile.Username $.ProfileAfter $.Highlights.Number}}" aria-label="{{if .Carousel}}carousel{{else if .Video}}video{{else}}post{{end}} {{.Shortcode}}{{if .Alt}}. {{.Alt}}{{end}}">
           {{with previewURL .ThumbnailURL}}<img src="{{.}}" alt="" loading="lazy" decoding="async">{{else}}<span class="tile-fallback">view post</span>{{end}}
           {{if .Carousel}}<span class="tile-type tile-type-carousel" aria-hidden="true"></span>{{else if .Video}}<span class="tile-type tile-type-video" aria-hidden="true"></span>{{end}}
         </a>
@@ -83,7 +95,7 @@
     {{else if $.OlderPage}}<p class="muted">no more public posts are available.</p>
     {{else}}<p class="muted">no public posts are available.</p>{{end}}
     {{if or $.PreviousPageURL $.NextPageURL}}
-    <nav class="post-pages" aria-label="profile pages">
+    <nav class="page-arrows post-pages" aria-label="profile pages">
       {{if $.PreviousPageURL}}<a rel="prev" href="{{$.PreviousPageURL}}" aria-label="previous page"><span aria-hidden="true">‹</span></a>
       {{else}}<button type="button" disabled aria-label="previous page"><span aria-hidden="true">‹</span></button>{{end}}
       {{if $.NextPageURL}}<a rel="next" href="{{$.NextPageURL}}" aria-label="next page"><span aria-hidden="true">›</span></a>

@@ -64,9 +64,16 @@ type pageData struct {
 	ErrorTitle            string
 	Home, OlderPage       bool
 	Profile               *instagram.Profile
+	Highlights            highlightsPage
 	Post                  *instagram.Post
 	Reel                  *reelView
 	Gallery               galleryView
+}
+
+type highlightsPage struct {
+	Items                []instagram.HighlightPreview
+	Number               int
+	PreviousURL, NextURL string
 }
 
 type galleryView struct {
@@ -177,7 +184,8 @@ func (s *site) profile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var after string
-	token := r.URL.Query().Get("after")
+	query := r.URL.Query()
+	token := query.Get("after")
 	if token != "" {
 		after = s.readCursor(username, token)
 		if after == "" {
@@ -198,13 +206,14 @@ func (s *site) profile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pager, canPage := s.provider.(instagram.ProfilePostsProvider)
-	data := pageData{Title: "@" + profile.Username, Profile: &profile, ProfileAfter: token}
+	highlights := paginateHighlights(profile.Highlights, username, token, parseHighlightsPage(query.Get("highlights")))
+	data := pageData{Title: "@" + profile.Username, Profile: &profile, ProfileAfter: token, Highlights: highlights}
 	status := http.StatusOK
 	next := profile.NextCursor
 	if after != "" {
 		data.OlderPage = true
 		parent, _ := s.pageParents.Get(token)
-		data.PreviousPageURL = profilePageURL(username, parent)
+		data.PreviousPageURL = profilePageURL(username, parent, highlights.Number, "posts")
 		next = ""
 		if !canPage {
 			status, data.ErrorTitle, data.Message = s.errorDetails(w, instagram.ErrNotFound)
@@ -223,7 +232,7 @@ func (s *site) profile(w http.ResponseWriter, r *http.Request) {
 	if canPage && next != after && instagram.ValidCursor(next) {
 		nextToken := s.signCursor(username, next) + "." + next
 		s.pageParents.Set(nextToken, token)
-		data.NextPageURL = profilePageURL(username, nextToken)
+		data.NextPageURL = profilePageURL(username, nextToken, highlights.Number, "posts")
 	}
 	s.render(w, status, data)
 }

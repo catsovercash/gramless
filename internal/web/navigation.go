@@ -6,21 +6,55 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"gramless/internal/instagram"
 )
 
-func profilePageURL(username, cursor string) string {
-	page := url.URL{Path: "/" + username, Fragment: "posts"}
-	if cursor != "" {
-		page.RawQuery = url.Values{"after": {cursor}}.Encode()
+const highlightsPerPage = 6
+
+func parseHighlightsPage(value string) int {
+	number, err := strconv.Atoi(value)
+	if err != nil || number < 1 {
+		return 1
 	}
+	return number
+}
+
+func paginateHighlights(items []instagram.HighlightPreview, username, cursor string, number int) highlightsPage {
+	last := max(1, (len(items)+highlightsPerPage-1)/highlightsPerPage)
+	if number > last {
+		number = 1
+	}
+	start := (number - 1) * highlightsPerPage
+	page := highlightsPage{Items: items[start:min(start+highlightsPerPage, len(items))], Number: number}
+	if number > 1 {
+		page.PreviousURL = profilePageURL(username, cursor, number-1, "highlights")
+	}
+	if number < last {
+		page.NextURL = profilePageURL(username, cursor, number+1, "highlights")
+	}
+	return page
+}
+
+func profileQuery(cursor string, highlights int) url.Values {
+	query := url.Values{}
+	if cursor != "" {
+		query.Set("after", cursor)
+	}
+	if highlights > 1 {
+		query.Set("highlights", strconv.Itoa(highlights))
+	}
+	return query
+}
+
+func profilePageURL(username, cursor string, highlights int, section string) string {
+	page := url.URL{Path: "/" + username, RawQuery: profileQuery(cursor, highlights).Encode(), Fragment: section}
 	return page.String()
 }
 
-func profileViewerLink(path, username, after string) string {
-	q := url.Values{"from": {username}}
-	if after != "" {
-		q.Set("after", after)
-	}
+func profileViewerLink(path, username, after string, highlights int) string {
+	q := profileQuery(after, highlights)
+	q.Set("from", username)
 	return path + "?" + q.Encode()
 }
 
@@ -41,7 +75,7 @@ func galleryFor(r *http.Request, media []mediaView) galleryView {
 	view.Media = media[slide-1 : slide]
 	link := url.URL{Path: r.URL.Path}
 	params := url.Values{}
-	for _, key := range []string{"from", "after"} {
+	for _, key := range []string{"from", "after", "highlights"} {
 		if value := query.Get(key); value != "" {
 			params.Set(key, value)
 		}
@@ -67,9 +101,10 @@ func (s *site) viewerBackURL(r *http.Request, owner, target string) string {
 	if path == "" {
 		return profilePath(owner)
 	}
-	back := url.URL{Path: path, Fragment: target}
-	if after := q.Get("after"); after != "" && s.readCursor(strings.TrimPrefix(path, "/"), after) != "" {
-		back.RawQuery = url.Values{"after": {after}}.Encode()
+	username := strings.TrimPrefix(path, "/")
+	after := q.Get("after")
+	if after != "" && s.readCursor(username, after) == "" {
+		after = ""
 	}
-	return back.String()
+	return profilePageURL(username, after, parseHighlightsPage(q.Get("highlights")), target)
 }

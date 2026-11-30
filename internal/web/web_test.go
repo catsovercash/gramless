@@ -625,6 +625,51 @@ func TestPublicHighlightRendersThroughMediaProxy(t *testing.T) {
 	}
 }
 
+type pagedHighlightsFixture struct{ pagingFixture }
+
+func (p *pagedHighlightsFixture) GetProfile(ctx context.Context, username string) (instagram.Profile, error) {
+	profile, err := p.pagingFixture.GetProfile(ctx, username)
+	for id := 100116; id <= 100123; id++ {
+		value := strconv.Itoa(id)
+		profile.Highlights = append(profile.Highlights, instagram.HighlightPreview{ID: value, Title: "Highlight " + value})
+	}
+	return profile, err
+}
+
+func (*pagedHighlightsFixture) GetHighlight(ctx context.Context, id string) (instagram.StoryReel, error) {
+	return (&highlightsFixture{}).GetHighlight(ctx, id)
+}
+
+func TestHighlightPagesKeepPostCursorAndViewerReturn(t *testing.T) {
+	h := New(&pagedHighlightsFixture{}, proxy.New(), testCachePolicy)
+	postsPath := olderPostsLink(t, testRequest(h, "/sample"))
+	w := testRequest(h, postsPath)
+	body := w.Body.String()
+	if w.Code != http.StatusOK || strings.Count(body, `id="highlight-`) != 6 || strings.Contains(body, `id="highlight-100123"`) ||
+		!strings.Contains(body, `aria-label="next highlights"`) {
+		t.Fatalf("unexpected first highlight page: %d %s", w.Code, body)
+	}
+	highlightsPath := postsPath + "&highlights=2"
+	if !strings.Contains(body, `href="`+html.EscapeString(highlightsPath)+`#highlights"`) {
+		t.Fatal("next highlights link lost the post cursor")
+	}
+	w = testRequest(h, highlightsPath)
+	body = w.Body.String()
+	if w.Code != http.StatusOK || strings.Count(body, `id="highlight-`) != 2 || !strings.Contains(body, `id="post-OlderPost12"`) ||
+		!strings.Contains(body, `href="`+postsPath+`#highlights" aria-label="previous highlights"`) {
+		t.Fatalf("unexpected second highlight page: %d %s", w.Code, body)
+	}
+	if nextPosts := olderPostsLink(t, w); !strings.HasSuffix(nextPosts, "&highlights=2") {
+		t.Fatalf("next posts link lost the highlight page: %q", nextPosts)
+	}
+	highlightPath := viewerLink(t, w, "/stories/highlights/100123?")
+	w = testRequest(h, highlightPath)
+	w = testRequest(h, viewerLink(t, w, "/stories/highlights/100123?"))
+	if back := viewerLink(t, w, "/sample?after="); back != highlightsPath+"#highlight-100123" {
+		t.Fatalf("back link lost the highlight page after switching slides: %q", back)
+	}
+}
+
 func TestActiveStoriesAreUnavailable(t *testing.T) {
 	provider := instagram.NewHTTPProvider(&http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Path != "/sample/" {
