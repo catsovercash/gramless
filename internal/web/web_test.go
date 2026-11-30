@@ -284,10 +284,10 @@ func TestRendersLocalMediaAndCachesProfiles(t *testing.T) {
 	provider := &fixtureProvider{}
 	h := New(provider, proxy.New(), testCachePolicy)
 	for path, fragments := range map[string][]string{
-		"/sample":        {`href="/p/AbCdEf12345?from=sample"`, `/proxy?ref=`, `&lt;script&gt;x&lt;/script&gt;`, `<link rel="icon" type="image/svg+xml" href="/static/gramless.svg?v=`, `<a href="/">gramless</a>`},
-		"/SAMPLE":        {`@sample`, `/proxy?ref=`},
-		"/p/AbCdEf12345": {`<video controls`, `/proxy?ref=`, `datetime="2023-11-14T22:13:20Z"`, "nov 14, 2023 · 22:13 utc", "Hello"},
-		"/":              {`<title>gramless</title>`, `<link rel="icon" type="image/svg+xml" href="/static/gramless.svg?v=`, `<h1 id="home-title"><img class="home-logo" src="/static/gramless.svg?v=`, `alt="gramless"`, `<input`, `href="/static/style.css?v=`},
+		"/sample":                {`href="/p/AbCdEf12345?from=sample"`, `/proxy?ref=`, `&lt;script&gt;x&lt;/script&gt;`, `<link rel="icon" type="image/svg+xml" href="/static/gramless.svg?v=`, `<a href="/">gramless</a>`},
+		"/SAMPLE":                {`@sample`, `/proxy?ref=`},
+		"/p/AbCdEf12345?slide=2": {`<video controls`, `/proxy?ref=`, `datetime="2023-11-14T22:13:20Z"`, "nov 14, 2023 · 22:13 utc", "Hello"},
+		"/":                      {`<title>gramless</title>`, `<link rel="icon" type="image/svg+xml" href="/static/gramless.svg?v=`, `<h1 id="home-title"><img class="home-logo" src="/static/gramless.svg?v=`, `alt="gramless"`, `<input`, `href="/static/style.css?v=`},
 	} {
 		w := testRequest(h, path)
 		if w.Code != 200 || strings.Contains(w.Body.String(), "<script") ||
@@ -306,16 +306,17 @@ func TestRendersLocalMediaAndCachesProfiles(t *testing.T) {
 	}
 }
 
-func TestPostCarouselArrowsTargetHiddenMarkers(t *testing.T) {
-	h := New(&fixtureProvider{}, proxy.New(), testCachePolicy)
+func TestPhotoCarouselArrowsTargetHiddenMarkers(t *testing.T) {
+	h := New(&fixtureProvider{postMedia: []instagram.Media{
+		{URL: "https://a.cdninstagram.com/first.jpg"}, {URL: "https://a.cdninstagram.com/second.jpg"},
+	}}, proxy.New(), testCachePolicy)
 	w := testRequest(h, "/p/AbCdEf12345")
 	body := w.Body.String()
 	for _, fragment := range []string{
 		`aria-label="media carousel"`, `<span class="slide-target" id="slide-1" hidden></span>`,
 		`<span class="slide-target" id="slide-2" hidden></span>`,
 		`href="#slide-2" aria-label="next slide"`, `href="#slide-1" aria-label="previous slide"`,
-		"1 / 2", "2 / 2", `<video controls playsinline preload="none"`,
-		`aria-label="download photo from slide 1"`, `aria-label="download video from slide 2"`,
+		"1 / 2", "2 / 2", `aria-label="download photo from slide 1"`, `aria-label="download photo from slide 2"`,
 	} {
 		if w.Code != 200 || !strings.Contains(body, fragment) {
 			t.Errorf("carousel response %d is missing %q", w.Code, fragment)
@@ -329,6 +330,43 @@ func TestPostCarouselArrowsTargetHiddenMarkers(t *testing.T) {
 	}
 	if strings.Contains(body, `class="carousel-slide" id="slide-`) {
 		t.Fatal("a visible slide is a fragment target and can move the page")
+	}
+}
+
+func TestVideoCarouselOnlyRendersTheSelectedSlide(t *testing.T) {
+	h := New(&pagingFixture{}, proxy.New(), testCachePolicy)
+	olderPath := olderPostsLink(t, testRequest(h, "/sample"))
+	grid := testRequest(h, olderPath)
+	postPath := viewerLink(t, grid, "/p/OlderPost12?")
+	photo := testRequest(h, postPath)
+	if body := photo.Body.String(); photo.Code != http.StatusOK || strings.Count(body, `class="carousel-slide"`) != 1 ||
+		!strings.Contains(body, "1 / 2") || !strings.Contains(body, `aria-label="download photo from slide 1"`) || strings.Contains(body, "<video ") {
+		t.Fatalf("photo slide includes unexpected media: %d %s", photo.Code, body)
+	}
+	videoURL := viewerLink(t, photo, "/p/OlderPost12?")
+	if !strings.HasSuffix(videoURL, "&from=sample&slide=2#media") {
+		t.Fatalf("unexpected next slide link %q", videoURL)
+	}
+	videoPath, _ := strings.CutSuffix(videoURL, "#media")
+	video := testRequest(h, videoPath)
+	if body := video.Body.String(); video.Code != http.StatusOK || strings.Count(body, `class="carousel-slide"`) != 1 ||
+		strings.Count(body, "<video ") != 1 || !strings.Contains(body, "2 / 2") || !strings.Contains(body, `aria-label="download video from slide 2"`) ||
+		strings.Contains(body, "download photo") || strings.Contains(body, "<script") {
+		t.Fatalf("video slide includes unexpected media: %d %s", video.Code, body)
+	}
+	if back := viewerLink(t, video, "/sample?after="); back != olderPath+"#post-OlderPost12" {
+		t.Fatalf("back link %q did not restore the original profile page and tile", back)
+	}
+	previousURL := viewerLink(t, video, "/p/OlderPost12?")
+	previousPath, ok := strings.CutSuffix(previousURL, "#media")
+	if !ok || !strings.HasSuffix(previousPath, "&from=sample&slide=1") {
+		t.Fatalf("unexpected previous slide link %q", previousURL)
+	}
+	for _, path := range []string{previousPath, postPath + "&slide=999", postPath + "&slide=invalid"} {
+		w := testRequest(h, path)
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "1 / 2") || strings.Contains(w.Body.String(), "<video ") {
+			t.Errorf("%s did not show the first slide: %d %s", path, w.Code, w.Body)
+		}
 	}
 }
 

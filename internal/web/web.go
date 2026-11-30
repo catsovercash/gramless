@@ -67,7 +67,14 @@ type pageData struct {
 	Profile               *instagram.Profile
 	Post                  *instagram.Post
 	Reel                  *reelView
-	Media                 []mediaView
+	Gallery               galleryView
+}
+
+type galleryView struct {
+	Media                []mediaView
+	Count                int
+	Paged                bool
+	PreviousURL, NextURL string
 }
 
 type mediaView struct {
@@ -239,7 +246,10 @@ func (s *site) post(w http.ResponseWriter, r *http.Request) {
 		s.writeErrorWithBack(w, err, s.viewerBackURL(r, "", "post-"+shortcode))
 		return
 	}
-	s.render(w, http.StatusOK, pageData{Title: "post " + shortcode, Post: &view.post, Media: view.media, BackURL: s.viewerBackURL(r, view.post.Author, "post-"+shortcode)})
+	s.render(w, http.StatusOK, pageData{
+		Title: "post " + shortcode, Post: &view.post, Gallery: galleryFor(r, view.media),
+		BackURL: s.viewerBackURL(r, view.post.Author, "post-"+shortcode),
+	})
 }
 
 func (s *site) loadPost(ctx context.Context, shortcode string) (postView, error) {
@@ -296,7 +306,10 @@ func (s *site) highlight(w http.ResponseWriter, r *http.Request) {
 		s.writeErrorWithBack(w, err, s.viewerBackURL(r, "", "highlight-"+id))
 		return
 	}
-	s.render(w, http.StatusOK, pageData{Title: view.Title, Reel: &view, BackURL: s.viewerBackURL(r, view.Owner, "highlight-"+id)})
+	s.render(w, http.StatusOK, pageData{
+		Title: view.Title, Reel: &view, Gallery: galleryFor(r, view.Media),
+		BackURL: s.viewerBackURL(r, view.Owner, "highlight-"+id),
+	})
 }
 
 func (s *site) story(w http.ResponseWriter, r *http.Request) {
@@ -326,7 +339,10 @@ func (s *site) story(w http.ResponseWriter, r *http.Request) {
 		s.writeErrorWithBack(w, err, s.viewerBackURL(r, username, "profile-story"))
 		return
 	}
-	s.render(w, http.StatusOK, pageData{Title: view.Title, Reel: &view, BackURL: s.viewerBackURL(r, view.Owner, "profile-story")})
+	s.render(w, http.StatusOK, pageData{
+		Title: view.Title, Reel: &view, Gallery: galleryFor(r, view.Media),
+		BackURL: s.viewerBackURL(r, view.Owner, "profile-story"),
+	})
 }
 
 func newReelView(reel instagram.StoryReel, fallback string) (reelView, error) {
