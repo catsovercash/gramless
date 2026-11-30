@@ -131,9 +131,9 @@
 
 {{define "viewer-back"}}
 {{if .}}
-<a class="profile-back" href="{{.}}"><span aria-hidden="true">‹</span> back to profile</a>
+<a class="profile-back" href="{{.}}" aria-label="back to profile">&lt;</a>
 {{else}}
-<a class="profile-back" href="/"><span aria-hidden="true">‹</span> back to search</a>
+<a class="profile-back" href="/" aria-label="back to search">&lt;</a>
 {{end}}
 {{end}}
 
@@ -144,21 +144,21 @@
         {{range .}}
         <li class="carousel-slide">
           <span class="slide-target" id="slide-{{.Slide}}" hidden></span>
+          {{template "post-download" .}}
           <div class="slide-media">
             {{template "post-media" .}}
             <span class="slide-count" aria-hidden="true">{{.Slide}} / {{len $}}</span>
             {{if .Prev}}<a class="slide-arrow slide-prev" href="#slide-{{.Prev}}" aria-label="previous slide"><span aria-hidden="true">‹</span></a>{{end}}
             {{if .Next}}<a class="slide-arrow slide-next" href="#slide-{{.Next}}" aria-label="next slide"><span aria-hidden="true">›</span></a>{{end}}
           </div>
-          {{template "post-download" .}}
         </li>
         {{end}}
       </ol>
     </div>
     {{else}}
     {{with index . 0}}
-    <div class="media">{{template "post-media" .}}</div>
     {{template "post-download" .}}
+    <div class="media">{{template "post-media" .}}</div>
     {{end}}
     {{end}}
 {{end}}

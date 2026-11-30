@@ -80,7 +80,7 @@ main.shell { padding-block: clamp(1.5rem, 5vw, 3rem); }
 .highlights { margin-bottom: 1.5rem; }
 .highlights ul { display: flex; gap: 1rem; overflow-x: auto; margin: 0; padding: .25rem; list-style: none; }
 .highlights li { flex: 0 0 6rem; text-align: center; }
-.highlights a { display: grid; justify-items: center; gap: .35rem; font-size: .8rem; overflow-wrap: anywhere; }
+.highlights a { display: grid; justify-items: center; gap: .35rem; font-size: .8rem; overflow-wrap: anywhere; text-decoration: none; }
 .highlights img { width: 4rem; aspect-ratio: 1; border: 1px solid var(--border); border-radius: 50%; object-fit: cover; background: var(--surface); }
 
 .grid { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(.25rem, 1.2vw, .75rem); }
@@ -94,7 +94,6 @@ main.shell { padding-block: clamp(1.5rem, 5vw, 3rem); }
   place-items: center;
   min-height: 3.5rem;
   padding: .75rem 1.8rem;
-  border: 1px solid var(--border);
   border-radius: .4rem;
   background: var(--surface);
   font: 650 1.25rem/1.2 var(--ui-font);
@@ -105,23 +104,23 @@ main.shell { padding-block: clamp(1.5rem, 5vw, 3rem); }
 .tile[id], .profile-story[id], .highlights a[id] { scroll-margin-top: 1rem; }
 .post { max-width: 42rem; margin-inline: auto; }
 .profile-back {
-  display: inline-flex;
-  align-items: center;
-  gap: .5rem;
+  display: inline-grid;
+  place-items: center;
+  min-width: 2.75rem;
   min-height: 2.75rem;
   margin-bottom: 1rem;
-  padding: .4rem .75rem;
-  border: 1px solid var(--border);
   border-radius: .4rem;
   background: var(--surface);
+  font-size: 1.25rem;
   text-decoration: none;
 }
 .profile-back:hover { background: var(--border); }
 .post-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .4rem 1rem; margin-bottom: 1rem; }
+.post-heading a { text-decoration: none; }
 .post-heading h1 { font-size: 1.35rem; overflow-wrap: anywhere; }
 .post-heading time { font-size: .88rem; }
 .media img, .media video { display: block; width: 100%; max-height: 85vh; object-fit: contain; border: 1px solid var(--border); border-radius: .35rem; background: var(--surface); }
-.download-action { display: flex; justify-content: flex-end; padding-block-start: .25rem; }
+.download-action { display: flex; justify-content: flex-end; padding-block-end: .25rem; }
 .carousel-frame { position: relative; }
 .carousel {
   position: relative;
@@ -160,7 +159,6 @@ main.shell { padding-block: clamp(1.5rem, 5vw, 3rem); }
   translate: 0 -50%;
   width: 2.75rem;
   height: 2.75rem;
-  border: 1px solid #ffffff35;
   border-radius: 50%;
   font-size: 1.75rem;
   line-height: 1;
@@ -194,7 +192,7 @@ main.shell { padding-block: clamp(1.5rem, 5vw, 3rem); }
     width: 2.75rem;
     height: 2.75rem;
     padding: 0;
-    border: 1px solid #ffffff35;
+    border: 0;
     border-radius: 50%;
     background: #0e0e0edb;
     color: #fff;
@@ -202,7 +200,7 @@ main.shell { padding-block: clamp(1.5rem, 5vw, 3rem); }
     cursor: pointer;
   }
   .carousel:has(.download-action):not(:has(.slide-target:target))::scroll-button(*) {
-    inset-block-start: calc(50% - 1.875rem);
+    inset-block-start: calc(50% + 1.875rem);
   }
   .carousel:not(:has(.slide-target:target))::scroll-button(left) {
     content: "‹" / "previous slide";

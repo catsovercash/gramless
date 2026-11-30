@@ -341,6 +341,9 @@ func TestSingleMediaPostHasNoCarouselControls(t *testing.T) {
 		strings.Count(body, ">download video</a>") != 1 {
 		t.Fatalf("single media post: status %d, body %s", w.Code, body)
 	}
+	if strings.Index(body, ">download video</a>") > strings.Index(body, "<video ") {
+		t.Fatal("the download control must precede the video")
+	}
 }
 
 func TestUpstreamErrorsRenderStatusPages(t *testing.T) {
@@ -646,7 +649,7 @@ func TestViewerBackLinkRejectsUntrustedProfileAndCursor(t *testing.T) {
 	} {
 		w := testRequest(h, "/p/AbCdEf12345"+tc.query)
 		if w.Code != http.StatusOK ||
-			!strings.Contains(w.Body.String(), `class="profile-back" href="`+tc.want+`"`) {
+			!strings.Contains(w.Body.String(), `class="profile-back" href="`+tc.want+`" aria-label="back to profile">&lt;</a>`) {
 			t.Errorf("post with query %q returned %d and lacked safe back link %q", tc.query, w.Code, tc.want)
 		}
 	}
