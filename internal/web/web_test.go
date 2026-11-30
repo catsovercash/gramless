@@ -1095,3 +1095,20 @@ func TestHomepageOffersVisibleSearchSubmit(t *testing.T) {
 		}
 	}
 }
+
+func TestAboutExplainsPrivacyAndReporting(t *testing.T) {
+	provider := &fixtureProvider{}
+	h := New(provider, proxy.New(), testCachePolicy)
+	if home := testRequest(h, "/"); !strings.Contains(home.Body.String(), `href="/-/about"`) {
+		t.Fatal("homepage is missing the About link")
+	}
+	w := testRequest(h, "/-/about")
+	if w.Code != http.StatusOK || provider.profileCalls != 0 {
+		t.Fatalf("About returned %d with %d upstream calls", w.Code, provider.profileCalls)
+	}
+	for _, fragment := range []string{"your IP address", "retention", "bio links", "active stories", "issues/new?template=bug.yml"} {
+		if !strings.Contains(w.Body.String(), fragment) {
+			t.Errorf("About is missing %q", fragment)
+		}
+	}
+}

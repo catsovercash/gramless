@@ -99,3 +99,7 @@ each section reports `admitted_upstream_fetches` and `rejected_upstream_fetches`
 `metadata.budget_used` and `metadata.budget_remaining` measure the rolling allowance. `metadata.budget_reset_at` is the UTC time an exhausted budget first frees a slot, or null when a slot is already available. `metadata.consecutive_rate_limits` tracks repeated HTTP and GraphQL rate-limit responses, including responses with Retry-After. `media.media_cooldown_active` indicates a pause on new CDN fetches. each content cache reports `cache_entries`, including entries still eligible for stale fallback.
 
 when the CDN rejects a media URL with HTTP 403, 404, or 410, reopening the affected post or highlight revalidates older metadata through the normal upstream limits. repeated failures for the same URL share a short-lived marker, so a refresh that still returns that URL does not force another lookup on every page visit.
+
+### instance privacy policy
+
+publish your instance’s logging and retention policy beside its entry in `INSTANCES.md` or on the instance’s own website. describe which request fields are recorded by the app, hosting service, reverse proxy, or CDN, who can access them, and how long they are kept. the general `/-/about` page describes gramless and the information those services can see.

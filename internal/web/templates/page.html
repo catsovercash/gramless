@@ -24,8 +24,21 @@
       </div>
       {{if .Message}}<p class="search-error" id="search-error" role="alert">{{.Message}}</p>{{end}}
     </form>
-    <p class="repo-link"><a href="https://github.com/catsovercash/gramless">github</a></p>
+    <p class="repo-link"><a href="https://github.com/catsovercash/gramless">github</a> · <a href="/-/about">about &amp; privacy</a></p>
   </section>
+{{else if .About}}
+  <article class="information" aria-labelledby="about-title">
+    <h1 id="about-title">about and privacy</h1>
+    <p>gramless is a self-hosted viewer for public instagram profiles, posts, reels, and highlights. it works without an instagram account or browser javascript.</p>
+    <h2>how requests work</h2>
+    <p>this instance requests instagram content on your behalf and serves the media from its own address. opening external bio links takes you to another site, which has its own privacy policy.</p>
+    <h2>what the operator can see</h2>
+    <p>the instance and its hosting provider can see your IP address and the pages you request. gramless keeps a temporary in-memory cache and aggregate counters. the operator controls access logging and retention for any hosting, proxy, or CDN services in front of it. check the operator’s policy for this instance.</p>
+    <h2>what you can view</h2>
+    <p>private content and active stories are unavailable here. public content can also be temporarily unavailable when instagram requires sign-in or limits requests.</p>
+    <h2>report a problem</h2>
+    <p><a href="https://github.com/catsovercash/gramless/issues/new?template=bug.yml">open a GitHub issue</a> with the public instagram link, your browser, and what happened. leave out credentials and signed media links.</p>
+  </article>
 {{else if .Profile}}
   {{with .Profile}}
   <section class="profile" aria-labelledby="profile-title">

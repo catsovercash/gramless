@@ -38,6 +38,9 @@ main.shell { padding-block: clamp(1.5rem, 5vw, 3rem); }
 .site-header .shell { padding-block: .85rem; }
 .site-header a { font-size: 1.05rem; font-weight: 700; text-decoration: none; }
 .muted { color: var(--muted); }
+.information { max-width: 42rem; }
+.information h2 { margin-block: 1.25rem .45rem; }
+.information p { margin-top: .65rem; }
 .prose { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .home { display: grid; min-height: 100vh; min-height: 100svh; align-items: center; }
