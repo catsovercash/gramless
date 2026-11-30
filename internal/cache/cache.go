@@ -22,12 +22,13 @@ type entry[T any] struct {
 }
 
 type pendingLoad[T any] struct {
-	done    chan struct{}
-	cancel  context.CancelFunc
-	waiters int
-	value   T
-	err     error
-	stale   bool
+	done        chan struct{}
+	cancel      context.CancelFunc
+	waiters     int
+	invalidated error
+	value       T
+	err         error
+	stale       bool
 }
 
 type Cache[T any] struct {
@@ -95,6 +96,26 @@ func (c *Cache[T]) Store(key string, value T, err error, ttl, stale time.Duratio
 		return
 	}
 	c.set(key, value, err, ttl, stale)
+}
+
+// Invalidate removes matching entries and discards matching in-flight results.
+func (c *Cache[T]) Invalidate(match func(string, T) bool, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for key, entry := range c.entries {
+		if match(key, entry.value) {
+			delete(c.entries, key)
+			if call := c.pending[key]; call != nil {
+				call.invalidated = err
+			}
+		}
+	}
+	var zero T
+	for key, call := range c.pending {
+		if match(key, zero) {
+			call.invalidated = err
+		}
+	}
 }
 
 // DelayRefresh temporarily reuses a retained value after a failed refresh.
@@ -253,7 +274,13 @@ func (c *Cache[T]) load(ctx context.Context, key string, call *pendingLoad[T], p
 		}
 		allowStale := call.err != nil && policy.Window > 0 && policy.Allow != nil && policy.Allow(call.err)
 		c.mu.Lock()
-		if c.pending[key] == call {
+		if call.invalidated != nil {
+			var zero T
+			call.value, call.err = zero, call.invalidated
+			if c.pending[key] == call {
+				delete(c.pending, key)
+			}
+		} else if c.pending[key] == call {
 			if publish != nil && ctx.Err() == nil && call.err != errIncompleteLoad {
 				publish(call.value, call.err)
 			}

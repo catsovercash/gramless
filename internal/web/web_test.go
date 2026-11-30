@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"html"
 	"io"
 	"net/http"
@@ -907,5 +908,24 @@ func TestMetricsCountClientAdmissionRejections(t *testing.T) {
 	}
 	if m := metrics.Metadata; m.RejectedRequests != 1 || m.ClientLimitRejections != 1 || m.Response429 != 1 {
 		t.Fatalf("unexpected rejection counters: %+v", m)
+	}
+}
+
+func TestPrivateProfileInvalidatesRelatedCachedContent(t *testing.T) {
+	p := &fixtureProvider{err: instagram.ErrPrivate}
+	s := &site{provider: p, profiles: profileCache{
+		info: cache.New[instagram.Profile](time.Minute, 2), latest: cache.New[latestGrid](time.Minute, 2),
+		refresh: cache.New[instagram.Profile](0, 0),
+	}, older: cache.New[instagram.PostPage](time.Minute, 2), posts: cache.New[postView](time.Minute, 2),
+		highlights: cache.New[reelView](time.Minute, 2)}
+	s.older.Set("sample:cursor", instagram.PostPage{})
+	s.posts.Set("oldpost", postView{post: instagram.Post{Author: "Sample"}})
+	s.posts.Set("otherpost", postView{post: instagram.Post{Author: "other"}})
+	s.highlights.Set("42", reelView{Owner: "sample"})
+	if _, err := s.cachedProfile(context.Background(), "sample", false); !errors.Is(err, instagram.ErrPrivate) {
+		t.Fatalf("profile returned %v", err)
+	}
+	if s.older.Peek("sample:cursor").Present || s.posts.Peek("oldpost").Present || s.highlights.Peek("42").Present || !s.posts.Peek("otherpost").Present {
+		t.Fatal("private profile did not evict exactly its related content")
 	}
 }

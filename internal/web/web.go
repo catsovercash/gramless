@@ -256,7 +256,16 @@ func (s *site) post(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view, err := getMetadata(r.Context(), s.posts, shortcode, s.cachePolicy.PostTTL, s.stalePolicy, func(ctx context.Context) (postView, error) {
-		return s.loadPost(ctx, shortcode)
+		view, err := s.loadPost(ctx, shortcode)
+		if unavailableContent(err) {
+			s.profiles.latest.Invalidate(func(_ string, grid latestGrid) bool {
+				return hasPost(grid.posts, shortcode)
+			}, err)
+			s.older.Invalidate(func(_ string, grid instagram.PostPage) bool {
+				return hasPost(grid.Posts, shortcode)
+			}, err)
+		}
+		return view, err
 	})
 	if err != nil {
 		s.writeErrorWithBack(w, err, s.viewerBackURL(r, "", "post-"+shortcode))
@@ -313,6 +322,16 @@ func (s *site) highlight(w http.ResponseWriter, r *http.Request) {
 	}
 	view, err := getMetadata(r.Context(), s.highlights, id, s.cachePolicy.PostTTL, s.stalePolicy, func(ctx context.Context) (reelView, error) {
 		reel, err := provider.GetHighlight(ctx, id)
+		if unavailableContent(err) {
+			s.profiles.info.Invalidate(func(_ string, profile instagram.Profile) bool {
+				for _, item := range profile.Highlights {
+					if item.ID == id {
+						return true
+					}
+				}
+				return false
+			}, err)
+		}
 		if err != nil {
 			return reelView{}, err
 		}

@@ -82,6 +82,9 @@ func (s *site) cachedProfile(ctx context.Context, username string, needLatest bo
 			c.info.DelayRefresh(username, s.stalePolicy.RetryDelay)
 			c.latest.DelayRefresh(username, s.stalePolicy.RetryDelay)
 		case errors.Is(err, instagram.ErrNotFound), errors.Is(err, instagram.ErrPrivate), errors.Is(err, instagram.ErrLoginRequired):
+			if errors.Is(err, instagram.ErrPrivate) || errors.Is(err, instagram.ErrNotFound) {
+				s.invalidateAccount(username, c.latest.Peek(username).Value, c.info.Peek(username).Value, err)
+			}
 			c.latest.Store(username, latestGrid{}, nil, 0, 0)
 			if errors.Is(err, instagram.ErrNotFound) {
 				c.info.Store(username, instagram.Profile{}, err, missingTTL, 0)
