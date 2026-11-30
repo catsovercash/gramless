@@ -651,3 +651,49 @@ func TestViewerBackLinkRejectsUntrustedProfileAndCursor(t *testing.T) {
 		}
 	}
 }
+
+type bioLinksFixture struct {
+	fixtureProvider
+	links []instagram.ProfileLink
+}
+
+func (p *bioLinksFixture) GetProfile(ctx context.Context, username string) (instagram.Profile, error) {
+	profile, err := p.fixtureProvider.GetProfile(ctx, username)
+	profile.BioLinks = p.links
+	return profile, err
+}
+
+func TestProfileBioLinksUseACompactDisclosure(t *testing.T) {
+	first := instagram.ProfileLink{URL: "https://www.example.test/page", Title: "Project homepage"}
+	second := instagram.ProfileLink{URL: "https://other.test/docs", Title: "Documentation"}
+	profile := func(links ...instagram.ProfileLink) string {
+		t.Helper()
+		w := testRequest(New(&bioLinksFixture{links: links}, proxy.New(), testCachePolicy), "/sample")
+		if w.Code != http.StatusOK {
+			t.Fatalf("profile returned HTTP %d", w.Code)
+		}
+		return w.Body.String()
+	}
+
+	if body := profile(); strings.Contains(body, `class="bio-link`) {
+		t.Fatal("profile without links has a bio-link control")
+	}
+	if body := profile(first); strings.Contains(body, "<details") ||
+		!strings.Contains(body, `href="https://www.example.test/page" rel="ugc noreferrer">www.example.test`) {
+		t.Fatal("a single bio link should open its destination directly")
+	}
+	body := profile(first, second)
+	_, disclosure, ok := strings.Cut(body, `<details class="bio-link-disclosure">`)
+	if !ok {
+		t.Fatal("multiple bio links should start collapsed")
+	}
+	disclosure, _, _ = strings.Cut(disclosure, "</details>")
+	if !strings.Contains(disclosure, "<summary>www.example.test and 1 more</summary>") {
+		t.Fatal("multiple bio links should start collapsed with the first domain and count")
+	}
+	for _, url := range []string{first.URL, second.URL} {
+		if !strings.Contains(disclosure, `href="`+url+`" rel="ugc noreferrer"`) {
+			t.Errorf("missing bio link %s inside the disclosure", url)
+		}
+	}
+}

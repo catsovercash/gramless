@@ -95,16 +95,17 @@ type CachePolicy struct {
 func New(provider instagram.Provider, media *proxy.Handler, policy CachePolicy) http.Handler {
 	s := &site{
 		page: template.Must(template.New("page").Funcs(template.FuncMap{
-			"styleURL":    func() string { return styleURL },
-			"iconURL":     func() string { return iconURL },
-			"viewerLink":  profileViewerLink,
-			"mediaURL":    media.ReferenceUntil,
-			"activeStory": func(timestamp time.Time) bool { return instagram.ActiveStory(timestamp, time.Now()) },
-			"previewURL":  func(raw string) string { return media.Reference(raw, true) },
-			"downloadURL": media.DownloadReference,
-			"count":       formatCount,
-			"formatTime":  formatTime,
-			"username":    instagram.ValidUsername,
+			"styleURL":      func() string { return styleURL },
+			"iconURL":       func() string { return iconURL },
+			"viewerLink":    profileViewerLink,
+			"mediaURL":      media.ReferenceUntil,
+			"activeStory":   func(timestamp time.Time) bool { return instagram.ActiveStory(timestamp, time.Now()) },
+			"previewURL":    func(raw string) string { return media.Reference(raw, true) },
+			"downloadURL":   media.DownloadReference,
+			"count":         formatCount,
+			"bioLinksLabel": bioLinksLabel,
+			"formatTime":    formatTime,
+			"username":      instagram.ValidUsername,
 		}).Parse(pageHTML)),
 		provider:    provider,
 		profiles:    cache.New[instagram.Profile](policy.ProfileTTL, 512),
@@ -440,6 +441,20 @@ func serveFont(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "font/woff2")
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(font))
+}
+
+func bioLinksLabel(links []instagram.ProfileLink) string {
+	if len(links) == 0 {
+		return ""
+	}
+	label := links[0].Title
+	if target, err := url.Parse(links[0].URL); err == nil && target.Hostname() != "" {
+		label = target.Hostname()
+	}
+	if len(links) > 1 {
+		return fmt.Sprintf("%s and %d more", label, len(links)-1)
+	}
+	return label
 }
 
 func formatCount(value *int) string {

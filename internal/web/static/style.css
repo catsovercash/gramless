@@ -64,23 +64,18 @@ main.shell { padding-block: clamp(1.5rem, 5vw, 3rem); }
 .counts dt { color: var(--muted); font-size: .85rem; }
 .counts dd { order: -1; margin: 0; font-weight: 650; font-variant-numeric: tabular-nums; }
 .prose { margin-top: 1rem; }
-.bio-links { display: grid; gap: .4rem; max-width: 34rem; margin: .75rem 0 0; padding: 0; list-style: none; }
-.bio-links a {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: .75rem;
-  min-height: 2.75rem;
-  padding: .45rem .7rem;
-  border: 1px solid var(--border);
-  border-radius: .4rem;
-  background: var(--surface);
-  font-size: .875rem;
+.bio-link, .bio-link-disclosure { margin-top: .25rem; font-size: .8rem; overflow-wrap: anywhere; }
+.bio-link, .bio-link-disclosure summary, .bio-links a {
+  min-height: 1.75rem;
+  color: #a8bdff;
   text-decoration: none;
-  overflow-wrap: anywhere;
 }
-.bio-links a:hover { background: var(--border); }
-.bio-links [aria-hidden="true"] { color: var(--muted); }
+.bio-link, .bio-links a { display: inline-flex; align-items: center; gap: .4rem; }
+.bio-link-disclosure summary { width: fit-content; max-width: 100%; cursor: pointer; }
+.bio-link-disclosure summary:focus-visible { outline: 2px solid #d7e4ff; outline-offset: 3px; }
+.bio-link:hover, .bio-link-disclosure summary:hover, .bio-links a:hover { color: #f1f1f1; }
+.bio-links { margin: .15rem 0 0; padding-inline-start: 1rem; list-style: none; }
+.bio-link [aria-hidden="true"], .bio-links [aria-hidden="true"] { color: var(--muted); }
 
 .highlights { margin-bottom: 1.5rem; }
 .highlights ul { display: flex; gap: 1rem; overflow-x: auto; margin: 0; padding: .25rem; list-style: none; }
