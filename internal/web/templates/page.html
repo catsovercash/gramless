@@ -41,8 +41,8 @@
     </dl>
     {{if .Bio}}<p class="prose">{{.Bio}}</p>{{end}}
     {{with .BioLinks}}
-    <ul class="bio-links" aria-label="profile links">
-      {{range .}}<li><a href="{{.URL}}" rel="ugc noreferrer">{{.Title}}</a></li>{{end}}
+    <ul class="bio-links" role="list" aria-label="profile links">
+      {{range .}}<li><a href="{{.URL}}" rel="ugc noreferrer"><span>{{.Title}}</span><span aria-hidden="true">↗</span></a></li>{{end}}
     </ul>
     {{end}}
   </section>
