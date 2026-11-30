@@ -53,3 +53,25 @@ func TestClientLimitSeparatesVisitorsAndIgnoresUntrustedForwarding(t *testing.T)
 		release()
 	}
 }
+
+func TestConfiguredClientLimits(t *testing.T) {
+	l := clientLimiter{clients: make(map[netip.Addr]*clientState), limits: ClientLimits{Requests: 2, Concurrency: 1}}
+	ip := netip.MustParseAddr("192.0.2.10")
+	now := time.Now()
+	first, _ := l.acquire(ip, now)
+	if first == nil {
+		t.Fatal("first request blocked")
+	}
+	if again, _ := l.acquire(ip, now); again != nil {
+		t.Fatal("configured concurrency exceeded")
+	}
+	first()
+	second, _ := l.acquire(ip, now)
+	if second == nil {
+		t.Fatal("second request blocked")
+	}
+	second()
+	if again, _ := l.acquire(ip, now); again != nil {
+		t.Fatal("configured request budget exceeded")
+	}
+}

@@ -107,6 +107,7 @@ type reelView struct {
 }
 
 type CachePolicy struct {
+	ClientLimits   ClientLimits
 	ProfileTTL     time.Duration
 	LatestTTL      time.Duration
 	GridTTL        time.Duration
@@ -145,7 +146,7 @@ func New(provider instagram.Provider, media *proxy.Handler, policy CachePolicy) 
 		highlights:  cache.New[reelView](policy.PostTTL, 128),
 		cursorKey:   newCursorKey(),
 		cachePolicy: policy,
-		clients:     clientLimiter{clients: make(map[netip.Addr]*clientState), trusted: policy.TrustedProxies},
+		clients:     clientLimiter{clients: make(map[netip.Addr]*clientState), trusted: policy.TrustedProxies, limits: policy.ClientLimits},
 		stalePolicy: cache.StalePolicy{
 			Window: policy.StaleTTL, RetryDelay: 5 * time.Second, Allow: isTransientMetadataError,
 		},

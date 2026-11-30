@@ -16,6 +16,12 @@ const (
 	maxTrackedClients = 4096
 )
 
+// ClientLimits controls admission to metadata routes, per client IP.
+type ClientLimits struct {
+	Requests    int
+	Concurrency int
+}
+
 type clientState struct {
 	active  int
 	count   int
@@ -27,6 +33,7 @@ type clientLimiter struct {
 	clients   map[netip.Addr]*clientState
 	lastSweep time.Time
 	trusted   []netip.Prefix
+	limits    ClientLimits
 }
 
 func (s *site) limitClient(next http.HandlerFunc) http.HandlerFunc {
@@ -67,14 +74,22 @@ func (l *clientLimiter) acquire(address netip.Addr, now time.Time) (func(), time
 		state = &clientState{}
 		l.clients[address] = state
 	}
-	if state.active >= clientConcurrency {
+	concurrency := l.limits.Concurrency
+	if concurrency <= 0 {
+		concurrency = clientConcurrency
+	}
+	if state.active >= concurrency {
 		return nil, time.Second
 	}
 	if !now.Before(state.expires) {
 		state.count = 0
 		state.expires = now.Add(clientWindow)
 	}
-	if state.count >= clientRequests {
+	requests := l.limits.Requests
+	if requests <= 0 {
+		requests = clientRequests
+	}
+	if state.count >= requests {
 		return nil, state.expires.Sub(now)
 	}
 	state.count++

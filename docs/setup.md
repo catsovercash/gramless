@@ -32,7 +32,7 @@ the cache lifetimes are starting values for gramless. instagram controls the ava
 
 ## concurrent visitors
 
-each client ip can make 30 profile, post, and highlight requests per minute, with at most two in flight. configure `TRUSTED_PROXY_CIDRS` as a comma-separated list of the actual reverse-proxy addresses or CIDRs if the service is behind a proxy. direct connections ignore forwarded IP headers unless their peer is trusted. with docker, use the proxy peer address as seen by gramless, which may be the docker bridge gateway. configure the public-facing proxy to supply the actual client address and leave the app port private.
+each client ip can make `CLIENT_REQUESTS_PER_MINUTE` profile, post, and highlight requests per minute (default 30), with at most `CLIENT_MAX_CONCURRENT_REQUESTS` in flight (default 2). configure `TRUSTED_PROXY_CIDRS` as a comma-separated list of the actual reverse-proxy addresses or CIDRs if the service is behind a proxy. direct connections ignore forwarded IP headers unless their peer is trusted. with docker, use the proxy peer address as seen by gramless, which may be the docker bridge gateway. configure the public-facing proxy to supply the actual client address and leave the app port private.
 
 visitors opening the same uncached profile, post, or older batch share one fetch. the http provider runs one metadata fetch at a time per instance and spaces starts by at least the configured interval (one second by default). by default it keeps up to eight fetches in progress or waiting and returns 503 when that queue is full.
 
