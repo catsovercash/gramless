@@ -42,6 +42,7 @@ var (
 const missingTTL = 30 * time.Second
 
 type site struct {
+	startedAt             time.Time
 	page                  *template.Template
 	provider              instagram.Provider
 	profiles              profileCache
@@ -117,6 +118,7 @@ func New(provider instagram.Provider, media *proxy.Handler, policy CachePolicy) 
 		policy.LatestTTL = policy.ProfileTTL
 	}
 	s := &site{
+		startedAt: time.Now(),
 		page: template.Must(template.New("page").Funcs(template.FuncMap{
 			"styleURL":      func() string { return styleURL },
 			"iconURL":       func() string { return iconURL },

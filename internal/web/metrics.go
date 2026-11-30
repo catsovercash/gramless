@@ -3,6 +3,7 @@ package web
 import (
 	"encoding/json"
 	"net/http"
+	"time"
 
 	"gramless/internal/cache"
 	"gramless/internal/instagram"
@@ -23,9 +24,11 @@ type metadataMetrics struct {
 
 func (s *site) serveMetrics(w http.ResponseWriter, media http.Handler) {
 	snapshot := struct {
-		Metadata metadataMetrics `json:"metadata"`
-		Media    proxy.Stats     `json:"media"`
+		UptimeSeconds int64           `json:"uptime_seconds"`
+		Metadata      metadataMetrics `json:"metadata"`
+		Media         proxy.Stats     `json:"media"`
 	}{
+		UptimeSeconds: int64(time.Since(s.startedAt) / time.Second),
 		Metadata: metadataMetrics{
 			ClientLimitRejections: s.clientLimitRejections.Load(),
 			Requests:              s.requests.Load(),
