@@ -1057,3 +1057,22 @@ func TestHighlightSearch(t *testing.T) {
 		}
 	}
 }
+
+func TestMediaRecoveryLink(t *testing.T) {
+	single := New(&fixtureProvider{postMedia: []instagram.Media{{URL: "https://a.fbcdn.net/photo.jpg"}}}, proxy.New(), testCachePolicy)
+	gallery := New(&highlightsFixture{}, proxy.New(), testCachePolicy)
+	for _, tc := range []struct {
+		handler    http.Handler
+		path, link string
+	}{
+		{single, "/p/AbCdEf12345?ref=ignored", "/p/AbCdEf12345"},
+		{gallery, "/p/AbCdEf12345?slide=2&from=sample&next=https://example.test", "/p/AbCdEf12345?from=sample&amp;slide=2"},
+		{gallery, "/stories/highlights/100123?slide=2", "/stories/highlights/100123?slide=2"},
+	} {
+		w := testRequest(tc.handler, tc.path)
+		expected := `href="` + tc.link + `">reload this page</a>`
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), expected) || strings.Contains(w.Body.String(), "example.test") {
+			t.Errorf("%s did not include the local recovery link %q", tc.path, expected)
+		}
+	}
+}

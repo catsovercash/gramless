@@ -172,6 +172,7 @@ video + .download-action { inset-block-end: 3rem; }
 .tile[id], .highlights a[id], #highlights, #posts { scroll-margin-top: 1rem; }
 .post { max-width: 42rem; margin-inline: auto; }
 .media-viewer { position: relative; }
+.media-recovery { margin-top: .7rem; font-size: .85rem; }
 .profile-back {
   display: inline-grid;
   place-items: center;

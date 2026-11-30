@@ -59,32 +59,36 @@ func profileViewerLink(path, username, after string, highlights int) string {
 }
 
 func galleryFor(r *http.Request, media []mediaView) galleryView {
-	view := galleryView{Media: media, Count: len(media)}
+	query := r.URL.Query()
+	link := url.URL{Path: r.URL.Path}
+	params := url.Values{}
+	if from := query.Get("from"); instagram.ValidUsername(from) {
+		params.Set("from", from)
+	}
+	for _, key := range []string{"after", "highlights"} {
+		if value := query.Get(key); value != "" {
+			params.Set(key, value)
+		}
+	}
+	link.RawQuery = params.Encode()
+	view := galleryView{Media: media, Count: len(media), ReloadURL: link.String()}
 	if len(media) < 2 || !slices.ContainsFunc(media, func(item mediaView) bool { return item.Video }) {
 		return view
 	}
 
-	// Hiding a slide with CSS leaves its video playing. Navigate to a document
-	// containing only the selected slide so the browser unloads the old player.
-	query := r.URL.Query()
+	// Load a separate document so the browser unloads the previous video.
 	slide, err := strconv.Atoi(query.Get("slide"))
 	if err != nil || slide < 1 || slide > len(media) {
 		slide = 1
 	}
 	view.Paged = true
 	view.Media = media[slide-1 : slide]
-	link := url.URL{Path: r.URL.Path}
-	params := url.Values{}
-	for _, key := range []string{"from", "after", "highlights"} {
-		if value := query.Get(key); value != "" {
-			params.Set(key, value)
-		}
-	}
 	slideURL := func(index int) string {
 		params.Set("slide", strconv.Itoa(index))
 		link.RawQuery = params.Encode()
 		return link.String()
 	}
+	view.ReloadURL = slideURL(slide)
 	if slide > 1 {
 		view.PreviousURL = slideURL(slide - 1)
 	}

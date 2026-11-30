@@ -153,6 +153,7 @@
   {{template "viewer-back" .BackURL}}
   {{template "media-gallery" .Gallery}}
 </div>
+<p class="media-recovery muted">media not loading? <a href="{{.Gallery.ReloadURL}}">reload this page</a> to check for a fresh link.</p>
 {{end}}
 
 {{define "media-gallery"}}

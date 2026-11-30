@@ -85,6 +85,7 @@ type highlightsPage struct {
 }
 
 type galleryView struct {
+	ReloadURL            string
 	Media                []mediaView
 	Count                int
 	Paged                bool
