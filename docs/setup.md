@@ -117,3 +117,11 @@ set `GRAMLESS_BUILD_REVISION` at Docker build time to publish the source commit 
 standalone gramless listens on all interfaces by default. set `BIND_ADDR=127.0.0.1` when a reverse proxy on the same host is the only intended client, or use an unbracketed IPv6 address such as `::1`. the startup log reports the actual listener. with docker, leave `BIND_ADDR` empty unless you need to change the container listener, and keep the loopback host port mapping.
 
 compose accepts optional `GRAMLESS_CPUS` and `GRAMLESS_MEMORY_LIMIT` limits. for example, start a trial with `GRAMLESS_CPUS=1` and `GRAMLESS_MEMORY_LIMIT=256m` and check the instance under representative browsing and media traffic. zero leaves the limit unset. on SIGTERM or SIGINT, gramless gives active requests up to 10 seconds to finish.
+
+### public HTTPS and proxy checks
+
+terminate HTTPS at your hosting edge. for nginx, configure your HTTPS virtual host with its certificate and key, include the media location there, and forward the other Gramless routes to the same loopback upstream. replace client-supplied `X-Forwarded-For` with the real peer address at the public edge. trust only the actual proxy peers in Gramless, and keep the backend port private.
+
+set `METRICS_TOKEN` before exposing an instance, then check that anonymous `/-/metrics` returns 404 and that your HTTPS scraper can reach it using its bearer token. the public probe is `/-/healthz`. verify the hosting edge’s log fields and retention before publishing your instance policy.
+
+run `docs/nginx/smoke-test.sh` with Docker to exercise the example. nginx’s own media 429 includes a short `Retry-After`. upstream 429 responses retain the body and retry header set by Gramless. the test also checks that visitor-supplied forwarding headers and signed media query strings are handled by the edge policy.
