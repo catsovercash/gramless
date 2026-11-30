@@ -14,6 +14,10 @@ the docker compose service publishes port 8080 on the host’s loopback interfac
 | `CACHE_TTL` | unset | legacy fallback for any unset profile, grid, or post ttl |
 | `INSTAGRAM_REQUEST_BUDGET` | `300` | maximum outbound metadata requests per rolling window, including redirects |
 | `INSTAGRAM_BUDGET_WINDOW` | `15m` | duration of the rolling metadata request window |
+| `INSTAGRAM_REQUEST_INTERVAL` | `1s` | minimum spacing between metadata lookups |
+| `INSTAGRAM_QUEUE_CAPACITY` | `8` | total active and queued metadata lookups, from 1 to 4096 |
+| `INSTAGRAM_COOLDOWN_BASE` | `1m` | initial cooldown without a usable upstream Retry-After |
+| `INSTAGRAM_COOLDOWN_MAX` | `15m` | ceiling for exponential fallback, at least the initial cooldown |
 | `USER_AGENT` | desktop browser user agent | optional override for instagram metadata requests |
 | `MEDIA_MAX_STREAMS` | `16` | concurrent upstream media requests per instance |
 | `MEDIA_MAX_TRANSFER_BYTES` | `67108864` (64 mib) | maximum body bytes per upstream media response |
@@ -25,9 +29,9 @@ instagram sees the instance’s outbound ip. if you host gramless on your home c
 
 each client ip can make 30 profile, post, and highlight requests per minute, with at most two in flight. configure `TRUSTED_PROXY_CIDRS` as a comma-separated list of the actual reverse-proxy addresses or CIDRs if the service is behind a proxy. direct connections ignore forwarded IP headers unless their peer is trusted. with docker, use the proxy peer address as seen by gramless, which may be the docker bridge gateway. configure the public-facing proxy to supply the actual client address and leave the app port private.
 
-visitors opening the same uncached profile, post, or older batch share one fetch. the http provider runs one metadata fetch at a time per instance and spaces starts by at least one second. it keeps up to eight fetches in progress or waiting and returns 503 when that queue is full.
+visitors opening the same uncached profile, post, or older batch share one fetch. the http provider runs one metadata fetch at a time per instance and spaces starts by at least the configured interval (one second by default). by default it keeps up to eight fetches in progress or waiting and returns 503 when that queue is full.
 
-on an instagram 429, new metadata fetches pause for the upstream `Retry-After` duration or an exponential cooldown starting at one minute and capped at 15 minutes when there is no usable header. gramless can still serve pages whose cache entries are fresh. older batches also need their profile in the cache.
+on an instagram 429 or a recognized graphql rate-limit response, new metadata fetches pause for the upstream `Retry-After` duration or an exponential cooldown starting at one minute and capped at 15 minutes when there is no usable header. gramless can still serve pages whose cache entries are fresh. older batches also need their profile in the cache.
 
 avatars and grid thumbnails can share a cdn fetch and stay in memory for up to two minutes, subject to the upstream freshness headers. the cache holds up to 128 images of 256 kib each with a known content length. grid tiles use smaller source variants when supplied. video, range requests, and full-size post media stream through the proxy.
 
@@ -64,7 +68,7 @@ keep gramless bound to loopback so public requests pass through the limits. if a
 
 ## diagnostics
 
-open `http://localhost:8080/-/metrics` to see per-instance counters. compare them before and after a test. the metadata and media sections count incoming requests, upstream fetches, upstream 429s, and cache activity. media `bytes_served` counts response body bytes written for streams and cached previews. `active_streams` reports occupied upstream slots, and `stream_limit_rejections` counts new upstream fetches refused when all slots are busy. the metadata `response_429` counter also includes responses served during an active cooldown. the upstream metadata counters distinguish login redirects (`upstream_login_required`), timeouts (`upstream_timeout`), other transport errors (`upstream_network_error`), and unexpected status or content (`upstream_unexpected_response`).
+open `http://localhost:8080/-/metrics` to see per-instance counters. compare them before and after a test. the metadata and media sections count incoming requests, upstream fetches, upstream 429s, and cache activity. media `bytes_served` counts response body bytes written for streams and cached previews. `active_streams` reports occupied upstream slots, and `stream_limit_rejections` counts new upstream fetches refused when all slots are busy. the metadata `response_429` counter also includes responses served during an active cooldown. the upstream metadata counters distinguish login redirects (`upstream_login_required`), timeouts (`upstream_timeout`), other transport errors (`upstream_network_error`), graphql rate limits (`upstream_graphql_rate_limited`), and unexpected status or content (`upstream_unexpected_response`).
 
 cache `hits` count retained results, `shared` counts requests that joined a fetch in progress, and `loads` counts new cache loads. the endpoint is reachable wherever gramless is exposed. it returns aggregate counts without ips, usernames, or urls. counters reset on restart.
 

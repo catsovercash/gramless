@@ -1,6 +1,7 @@
 package instagram
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -29,7 +30,7 @@ func TestRollingBudgetExpiresIndividualRequests(t *testing.T) {
 }
 
 func TestFallbackCooldownDoublesAndResets(t *testing.T) {
-	gate := newRequestThrottle()
+	gate := newRequestThrottle(ThrottleConfig{})
 	now := time.Unix(0, 0)
 	gate.now = func() time.Time { return now }
 	check := func(header string, want time.Duration) {
@@ -47,4 +48,29 @@ func TestFallbackCooldownDoublesAndResets(t *testing.T) {
 	check("", time.Minute)
 	gate.resetBackoff()
 	check("", time.Minute)
+}
+
+func TestThrottleUsesConfiguredIntervalQueueAndCooldown(t *testing.T) {
+	config := ThrottleConfig{Interval: 4 * time.Second, QueueCapacity: 1, BaseCooldown: 3 * time.Second, MaxCooldown: 5 * time.Second}
+	gate := newRequestThrottle(config)
+	now := time.Unix(0, 0)
+	gate.now = func() time.Time { return now }
+	release, err := gate.acquire(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if !gate.nextStart.Equal(now.Add(config.Interval)) {
+		t.Fatalf("next start = %s", gate.nextStart)
+	}
+	if _, err := gate.acquire(context.Background()); !errors.Is(err, ErrBusy) {
+		t.Fatalf("second request returned %v, want a full queue", err)
+	}
+	for _, want := range []time.Duration{config.BaseCooldown, config.MaxCooldown} {
+		var limit *RateLimitError
+		if err := gate.pause(""); !errors.As(err, &limit) || !limit.RetryAt.Equal(now.Add(want)) {
+			t.Fatalf("configured cooldown returned %v, want %s", err, want)
+		}
+		now = now.Add(want)
+	}
 }

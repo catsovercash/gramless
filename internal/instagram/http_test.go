@@ -78,7 +78,7 @@ func (c queuedContext) Done() <-chan struct{} {
 }
 
 func TestThrottleFullQueueHonorsActiveCooldown(t *testing.T) {
-	gate := newRequestThrottle()
+	gate := newRequestThrottle(ThrottleConfig{})
 	gate.pending = make(chan struct{}, 2)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -120,7 +120,7 @@ func TestThrottleFullQueueHonorsActiveCooldown(t *testing.T) {
 }
 
 func TestThrottleSpacesSuccessfulFetches(t *testing.T) {
-	gate := newRequestThrottle()
+	gate := newRequestThrottle(ThrottleConfig{})
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	start := time.Now()

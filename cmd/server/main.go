@@ -69,6 +69,27 @@ func trustedProxies() []netip.Prefix {
 	return prefixes
 }
 
+func metadataThrottleConfig() instagram.ThrottleConfig {
+	config := instagram.DefaultThrottleConfig()
+	if value := positiveIntEnv("INSTAGRAM_REQUEST_BUDGET", strconv.IntSize); value != 0 {
+		config.Budget = int(value)
+	}
+	if value := positiveIntEnv("INSTAGRAM_QUEUE_CAPACITY", strconv.IntSize); value != 0 {
+		if value > instagram.MaxQueueCapacity {
+			log.Fatalf("INSTAGRAM_QUEUE_CAPACITY must be at most %d", instagram.MaxQueueCapacity)
+		}
+		config.QueueCapacity = int(value)
+	}
+	config.Window = durationEnv("INSTAGRAM_BUDGET_WINDOW", config.Window, time.Millisecond)
+	config.Interval = durationEnv("INSTAGRAM_REQUEST_INTERVAL", config.Interval, time.Millisecond)
+	config.BaseCooldown = durationEnv("INSTAGRAM_COOLDOWN_BASE", config.BaseCooldown, time.Millisecond)
+	config.MaxCooldown = durationEnv("INSTAGRAM_COOLDOWN_MAX", config.MaxCooldown, config.BaseCooldown)
+	if config.MaxCooldown < config.BaseCooldown {
+		log.Fatal("INSTAGRAM_COOLDOWN_MAX must be at least INSTAGRAM_COOLDOWN_BASE")
+	}
+	return config
+}
+
 func main() {
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -90,10 +111,7 @@ func main() {
 		}
 		transport.Proxy = http.ProxyURL(endpoint)
 	}
-	provider := instagram.NewHTTPProviderWithThrottle(&http.Client{Transport: transport}, os.Getenv("USER_AGENT"), instagram.ThrottleConfig{
-		Budget: int(positiveIntEnv("INSTAGRAM_REQUEST_BUDGET", strconv.IntSize)),
-		Window: durationEnv("INSTAGRAM_BUDGET_WINDOW", 15*time.Minute, time.Millisecond),
-	})
+	provider := instagram.NewHTTPProviderWithThrottle(&http.Client{Transport: transport}, os.Getenv("USER_AGENT"), metadataThrottleConfig())
 	media := proxy.NewWithLimits(proxy.Limits{
 		ConcurrentStreams: int(positiveIntEnv("MEDIA_MAX_STREAMS", strconv.IntSize)),
 		MaxTransferBytes:  positiveIntEnv("MEDIA_MAX_TRANSFER_BYTES", 64),

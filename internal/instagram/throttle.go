@@ -11,16 +11,28 @@ import (
 )
 
 const (
-	requestInterval = time.Second
-	requestQueue    = 8
-	defaultCooldown = time.Minute
-	maximumCooldown = 15 * time.Minute
+	requestInterval  = time.Second
+	requestQueue     = 8
+	defaultCooldown  = time.Minute
+	maximumCooldown  = 15 * time.Minute
+	MaxQueueCapacity = 4096
 )
 
 // ThrottleConfig controls outbound metadata requests. Zero values select defaults.
 type ThrottleConfig struct {
-	Budget int
-	Window time.Duration
+	Budget        int
+	Window        time.Duration
+	Interval      time.Duration
+	QueueCapacity int
+	BaseCooldown  time.Duration
+	MaxCooldown   time.Duration
+}
+
+func DefaultThrottleConfig() ThrottleConfig {
+	return ThrottleConfig{
+		Budget: 300, Window: 15 * time.Minute, Interval: requestInterval,
+		QueueCapacity: requestQueue, BaseCooldown: defaultCooldown, MaxCooldown: maximumCooldown,
+	}
 }
 
 type requestThrottle struct {
@@ -29,7 +41,7 @@ type requestThrottle struct {
 	now     func() time.Time
 
 	// Round trips run under active, including canonical redirects.
-	budget ThrottleConfig
+	config ThrottleConfig
 	starts []time.Time
 	oldest int
 
@@ -39,31 +51,41 @@ type requestThrottle struct {
 	resumeAt  atomic.Pointer[time.Time]
 }
 
-func newRequestThrottle(config ...ThrottleConfig) *requestThrottle {
-	var limits ThrottleConfig
-	if len(config) > 0 {
-		limits = config[0]
-	}
+func newRequestThrottle(limits ThrottleConfig) *requestThrottle {
+	defaults := DefaultThrottleConfig()
 	if limits.Budget <= 0 {
-		limits.Budget = 300
+		limits.Budget = defaults.Budget
 	}
 	if limits.Window <= 0 {
-		limits.Window = 15 * time.Minute
+		limits.Window = defaults.Window
 	}
+	if limits.Interval <= 0 {
+		limits.Interval = defaults.Interval
+	}
+	if limits.QueueCapacity <= 0 || limits.QueueCapacity > MaxQueueCapacity {
+		limits.QueueCapacity = defaults.QueueCapacity
+	}
+	if limits.BaseCooldown <= 0 {
+		limits.BaseCooldown = defaults.BaseCooldown
+	}
+	if limits.MaxCooldown <= 0 {
+		limits.MaxCooldown = defaults.MaxCooldown
+	}
+	limits.MaxCooldown = max(limits.MaxCooldown, limits.BaseCooldown)
 	return &requestThrottle{
-		pending: make(chan struct{}, requestQueue),
+		pending: make(chan struct{}, limits.QueueCapacity),
 		active:  make(chan struct{}, 1),
 		now:     time.Now,
-		budget:  limits,
+		config:  limits,
 	}
 }
 
 func (t *requestThrottle) charge(now time.Time) error {
-	if len(t.starts) < t.budget.Budget {
+	if len(t.starts) < t.config.Budget {
 		t.starts = append(t.starts, now)
 		return nil
 	}
-	retryAt := t.starts[t.oldest].Add(t.budget.Window)
+	retryAt := t.starts[t.oldest].Add(t.config.Window)
 	if now.Before(retryAt) {
 		return &RateLimitError{RetryAt: retryAt}
 	}
@@ -110,7 +132,7 @@ func (t *requestThrottle) acquire(ctx context.Context) (func(), error) {
 		release()
 		return nil, err
 	}
-	t.nextStart = t.now().Add(requestInterval)
+	t.nextStart = t.now().Add(t.config.Interval)
 	return release, nil
 }
 
@@ -122,9 +144,9 @@ func (t *requestThrottle) pause(header string) error {
 	} else {
 		switch {
 		case t.backoff == 0:
-			t.backoff = defaultCooldown
-		case t.backoff >= maximumCooldown/2:
-			t.backoff = maximumCooldown
+			t.backoff = t.config.BaseCooldown
+		case t.backoff > t.config.MaxCooldown-t.backoff:
+			t.backoff = t.config.MaxCooldown
 		default:
 			t.backoff *= 2
 		}
