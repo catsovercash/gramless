@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"mime"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"gramless/internal/telemetry"
 )
 
 type transportFunc func(*http.Request) (*http.Response, error)
@@ -457,5 +460,34 @@ func TestMediaRejectionMetricsKeepReasonsSeparate(t *testing.T) {
 		if stats[key] != float64(1) {
 			t.Errorf("%s = %v, want 1", key, stats[key])
 		}
+	}
+}
+
+func TestMediaAvailabilityDistinguishesCooldownAndCallerDeadline(t *testing.T) {
+	h := newHandler(transportFunc(func(r *http.Request) (*http.Response, error) {
+		if err := r.Context().Err(); err != nil {
+			return nil, err
+		}
+		return &http.Response{StatusCode: 429, Header: http.Header{"Retry-After": {"1"}}, Body: http.NoBody}, nil
+	}))
+	now := time.Unix(1000, 0)
+	h.now = func() time.Time { return now }
+	deadline, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	req, err := http.NewRequest(http.MethodGet, "https://a.fbcdn.net/image.jpg", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.fetchMedia(req.WithContext(deadline))
+	if state := h.Availability(); state != telemetry.Unknown {
+		t.Errorf("caller deadline changed availability to %q", state)
+	}
+	h.fetchMedia(req)
+	if state := h.Availability(); state != telemetry.Limited {
+		t.Errorf("active cooldown state = %q", state)
+	}
+	now = now.Add(time.Second)
+	if state := h.Availability(); state != telemetry.RateLimitObserved {
+		t.Errorf("expired cooldown should show a historical limit, got %q", state)
 	}
 }

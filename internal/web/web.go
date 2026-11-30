@@ -314,7 +314,7 @@ func (s *site) post(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, http.StatusOK, pageData{
-		Title: "post " + shortcode, Post: &view.post, Gallery: galleryFor(r, view.media),
+		Title: "post " + shortcode, Post: &view.post, Gallery: s.galleryFor(r, view.media),
 		BackURL: s.viewerBackURL(r, view.post.Author, "post-"+shortcode),
 	})
 }
@@ -391,7 +391,7 @@ func (s *site) highlight(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, http.StatusOK, pageData{
-		Title: view.Title, Reel: &view, Gallery: galleryFor(r, view.Media),
+		Title: view.Title, Reel: &view, Gallery: s.galleryFor(r, view.Media),
 		BackURL: s.viewerBackURL(r, view.Owner, "highlight-"+id),
 	})
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"gramless/internal/retry"
+	"gramless/internal/telemetry"
 )
 
 type transportFunc func(*http.Request) (*http.Response, error)
@@ -520,5 +521,32 @@ func TestRepeatedLoginRestrictionsPauseMetadata(t *testing.T) {
 	}
 	if calls != len(responses) {
 		t.Fatalf("sent %d upstream requests, want %d", calls, len(responses))
+	}
+}
+
+func TestMetadataAvailabilityDistinguishesCooldownAndCallerDeadline(t *testing.T) {
+	h := NewHTTPProvider(&http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 429, Header: http.Header{"Retry-After": {"1"}}, Body: http.NoBody}, nil
+	})}, "")
+	now := time.Unix(1000, 0)
+	h.throttle.now = func() time.Time { return now }
+	deadline, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	h.requestFailure(deadline, context.DeadlineExceeded)
+	if state := h.Availability(); state != telemetry.Unknown || h.Stats().UpstreamTimeout != 1 {
+		t.Errorf("caller deadline changed availability to %q or missed the timeout counter", state)
+	}
+	h.requestFailure(context.Background(), context.DeadlineExceeded)
+	if state := h.Availability(); state != telemetry.Failed {
+		t.Errorf("upstream timeout state = %q", state)
+	}
+
+	_, _ = h.GetProfile(context.Background(), "sample")
+	if state := h.Availability(); state != telemetry.Limited {
+		t.Errorf("active cooldown state = %q", state)
+	}
+	now = now.Add(time.Second)
+	if state := h.Availability(); state != telemetry.RateLimitObserved {
+		t.Errorf("expired cooldown should show a historical limit, got %q", state)
 	}
 }

@@ -103,11 +103,13 @@ func (h *HTTPProvider) Availability() telemetry.Availability {
 	return recent
 }
 
-func (h *HTTPProvider) upstreamFailure(reason error) error {
-	if reason == ErrLoginRequired {
-		h.observations.Record(h.throttle.now(), telemetry.SignInRequired)
-	} else {
-		h.observations.Record(h.throttle.now(), telemetry.Failed)
+func (h *HTTPProvider) upstreamFailure(ctx context.Context, reason error) error {
+	if ctx.Err() == nil {
+		outcome := telemetry.Failed
+		if reason == ErrLoginRequired {
+			outcome = telemetry.SignInRequired
+		}
+		h.observations.Record(h.throttle.now(), outcome)
 	}
 	switch reason {
 	case ErrLoginRequired:
@@ -131,13 +133,13 @@ func (h *HTTPProvider) requestFailure(ctx context.Context, err error) error {
 		return limited
 	}
 	if errors.Is(err, ErrUnexpectedResponse) {
-		return h.upstreamFailure(ErrUnexpectedResponse)
+		return h.upstreamFailure(ctx, ErrUnexpectedResponse)
 	}
 	var timeout net.Error
 	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &timeout) && timeout.Timeout()) {
-		return h.upstreamFailure(ErrUpstreamTimeout)
+		return h.upstreamFailure(ctx, ErrUpstreamTimeout)
 	}
-	return h.upstreamFailure(ErrUpstreamNetwork)
+	return h.upstreamFailure(ctx, ErrUpstreamNetwork)
 }
 
 type observedTransport struct {
@@ -260,13 +262,13 @@ func (h *HTTPProvider) GetProfile(ctx context.Context, username string) (Profile
 	var data profileData
 	merged, err := json.Marshal(fields)
 	if err != nil || json.Unmarshal(merged, &data) != nil {
-		return Profile{}, h.upstreamFailure(ErrUnexpectedResponse)
+		return Profile{}, h.upstreamFailure(ctx, ErrUnexpectedResponse)
 	}
 	if data.Username == "" {
 		if missing {
 			return Profile{}, ErrNotFound
 		}
-		return Profile{}, h.upstreamFailure(ErrUnexpectedResponse)
+		return Profile{}, h.upstreamFailure(ctx, ErrUnexpectedResponse)
 	}
 	gridUnavailable := len(timeline) > 0 && json.Unmarshal(timeline, &data.Timeline) != nil
 	if gridUnavailable {
@@ -312,7 +314,7 @@ func (h *HTTPProvider) GetPost(ctx context.Context, shortcode string) (Post, err
 	if gated {
 		return Post{}, ErrPrivate
 	}
-	return Post{}, h.upstreamFailure(ErrUnexpectedResponse)
+	return Post{}, h.upstreamFailure(ctx, ErrUnexpectedResponse)
 }
 
 func (h *HTTPProvider) fetchPage(ctx context.Context, path string) ([]byte, http.Header, error) {
@@ -353,17 +355,17 @@ func (h *HTTPProvider) fetch(req *http.Request) ([]byte, http.Header, error) {
 		return nil, nil, ErrNotFound
 	case http.StatusTooManyRequests:
 		h.rateLimitEvents.record(req.URL.Path)
-		h.observations.Record(h.throttle.now(), telemetry.Limited)
+		h.observations.Record(h.throttle.now(), telemetry.RateLimitObserved)
 		return nil, nil, h.throttle.pause(resp.Header.Get("Retry-After"))
 	default:
 		if isRedirect(resp.StatusCode) && loginRedirect(req, resp) {
 			h.throttle.resetBackoff()
 			loginRequired = true
-			return nil, nil, h.upstreamFailure(ErrLoginRequired)
+			return nil, nil, h.upstreamFailure(req.Context(), ErrLoginRequired)
 		}
 		if !graphql || (resp.StatusCode != http.StatusBadRequest && resp.StatusCode != http.StatusForbidden) {
 			h.throttle.resetBackoff()
-			return nil, nil, h.upstreamFailure(ErrUnexpectedResponse)
+			return nil, nil, h.upstreamFailure(req.Context(), ErrUnexpectedResponse)
 		}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxPageBytes+1))
@@ -371,24 +373,24 @@ func (h *HTTPProvider) fetch(req *http.Request) ([]byte, http.Header, error) {
 		return nil, nil, h.requestFailure(req.Context(), err)
 	}
 	if len(body) > maxPageBytes {
-		return nil, nil, h.upstreamFailure(ErrUnexpectedResponse)
+		return nil, nil, h.upstreamFailure(req.Context(), ErrUnexpectedResponse)
 	}
 	if graphql {
 		switch graphQLRestriction(body) {
 		case ErrRateLimited:
 			h.graphqlLimited.Add(1)
 			h.rateLimitEvents.record(req.URL.Path)
-			h.observations.Record(h.throttle.now(), telemetry.Limited)
+			h.observations.Record(h.throttle.now(), telemetry.RateLimitObserved)
 			return nil, nil, h.throttle.pause(resp.Header.Get("Retry-After"))
 		case ErrLoginRequired:
 			h.throttle.resetBackoff()
 			loginRequired = true
-			return nil, nil, h.upstreamFailure(ErrLoginRequired)
+			return nil, nil, h.upstreamFailure(req.Context(), ErrLoginRequired)
 		}
 	}
 	h.throttle.resetBackoff()
 	if resp.StatusCode != http.StatusOK {
-		return nil, nil, h.upstreamFailure(ErrUnexpectedResponse)
+		return nil, nil, h.upstreamFailure(req.Context(), ErrUnexpectedResponse)
 	}
 	h.observations.Record(h.throttle.now(), telemetry.Responding)
 	return body, resp.Header, nil

@@ -50,7 +50,7 @@ func (h *HTTPProvider) GetHighlight(ctx context.Context, id string) (StoryReel, 
 	if err != nil {
 		return StoryReel{}, err
 	}
-	return h.readHighlight(body, id)
+	return h.readHighlight(ctx, body, id)
 }
 
 type highlightData struct {
@@ -62,7 +62,7 @@ type highlightData struct {
 	Items []json.RawMessage
 }
 
-func (h *HTTPProvider) readHighlight(body []byte, id string) (StoryReel, error) {
+func (h *HTTPProvider) readHighlight(ctx context.Context, body []byte, id string) (StoryReel, error) {
 	found := false
 	for _, result := range pageFields(body, "xdt_api__v1__feed__reels_media__connection") {
 		var connection struct {
@@ -100,5 +100,5 @@ func (h *HTTPProvider) readHighlight(body []byte, id string) (StoryReel, error) 
 	if found {
 		return StoryReel{}, ErrNotFound
 	}
-	return StoryReel{}, h.upstreamFailure(ErrUnexpectedResponse)
+	return StoryReel{}, h.upstreamFailure(ctx, ErrUnexpectedResponse)
 }

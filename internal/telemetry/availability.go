@@ -9,11 +9,12 @@ import (
 type Availability string
 
 const (
-	Unknown        Availability = "no recent observation"
-	Responding     Availability = "responded recently"
-	Limited        Availability = "temporarily rate limited"
-	Failed         Availability = "recent upstream request failed"
-	SignInRequired Availability = "instagram requested sign-in"
+	Unknown           Availability = "no recent observation"
+	Responding        Availability = "responded recently"
+	Limited           Availability = "temporarily rate limited"
+	RateLimitObserved Availability = "recent upstream rate limit"
+	Failed            Availability = "recent upstream request failed"
+	SignInRequired    Availability = "instagram requested sign-in"
 )
 
 // Observations retains only the outcome and time of the most recent signal.

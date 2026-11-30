@@ -2,10 +2,8 @@
 package proxy
 
 import (
-	"context"
 	"crypto/cipher"
 	"crypto/sha256"
-	"errors"
 	"io"
 	"math"
 	"mime"
@@ -378,7 +376,7 @@ func (h *Handler) fetchMedia(req *http.Request) (*http.Response, mediaFailure) {
 	release := func() { <-h.streams }
 	resp, err := h.client.Do(req)
 	if err != nil {
-		if !errors.Is(req.Context().Err(), context.Canceled) {
+		if req.Context().Err() == nil {
 			h.observations.Record(h.now(), telemetry.Failed)
 		}
 		release()
@@ -386,7 +384,7 @@ func (h *Handler) fetchMedia(req *http.Request) (*http.Response, mediaFailure) {
 	}
 	resp.Body = mediaBody{ReadCloser: resp.Body, release: release}
 	if resp.StatusCode == http.StatusTooManyRequests {
-		h.observations.Record(h.now(), telemetry.Limited)
+		h.observations.Record(h.now(), telemetry.RateLimitObserved)
 	} else if resp.StatusCode >= 500 {
 		h.observations.Record(h.now(), telemetry.Failed)
 	}

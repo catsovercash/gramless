@@ -58,17 +58,19 @@ func profileViewerLink(path, username, after string, highlights int) string {
 	return path + "?" + q.Encode()
 }
 
-func galleryFor(r *http.Request, media []mediaView) galleryView {
+func (s *site) galleryFor(r *http.Request, media []mediaView) galleryView {
 	query := r.URL.Query()
 	link := url.URL{Path: r.URL.Path}
-	params := url.Values{}
-	if from := query.Get("from"); instagram.ValidUsername(from) {
-		params.Set("from", from)
-	}
-	for _, key := range []string{"after", "highlights"} {
-		if value := query.Get(key); value != "" {
-			params.Set(key, value)
+	var after, from string
+	if path := profilePath(query.Get("from")); path != "" {
+		from = strings.TrimPrefix(path, "/")
+		if token := query.Get("after"); s.readCursor(from, token) != "" {
+			after = token
 		}
+	}
+	params := profileQuery(after, parseHighlightsPage(query.Get("highlights")))
+	if from != "" {
+		params.Set("from", from)
 	}
 	link.RawQuery = params.Encode()
 	view := galleryView{Media: media, Count: len(media), ReloadURL: link.String()}

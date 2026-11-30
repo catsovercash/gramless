@@ -52,7 +52,7 @@ func (h *HTTPProvider) paginationTokens(ctx context.Context, tokens anonymousTok
 		}
 		tokens := readAnonymousTokens(body, headers)
 		if tokens.lsd == "" {
-			return anonymousTokens{}, h.upstreamFailure(ErrUnexpectedResponse)
+			return anonymousTokens{}, h.upstreamFailure(ctx, ErrUnexpectedResponse)
 		}
 		return tokens, nil
 	})
@@ -115,7 +115,7 @@ func (h *HTTPProvider) GetProfilePosts(ctx context.Context, profile Profile, aft
 	}
 	body = graphqlJSON(body)
 	if json.Unmarshal(body, &response) != nil || len(response.Errors) > 0 || response.Data.Node.Timeline == nil {
-		return PostPage{}, h.upstreamFailure(ErrUnexpectedResponse)
+		return PostPage{}, h.upstreamFailure(ctx, ErrUnexpectedResponse)
 	}
 	return response.Data.Node.Timeline.page(), nil
 }

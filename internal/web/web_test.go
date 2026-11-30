@@ -1058,6 +1058,7 @@ func TestHighlightSearch(t *testing.T) {
 	for _, query := range []string{
 		"https://example.test/stories/highlights/100123/",
 		"https://www.instagram.com/stories/sample/100123/",
+		"https://www.instagram.com/stories/reel/100123/",
 		"/stories/highlights/bad-id", "//instagram.com/stories/highlights/100123",
 	} {
 		if w := testRequest(h, "/?q="+url.QueryEscape(query)); w.Code != http.StatusBadRequest {
@@ -1073,7 +1074,8 @@ func TestMediaRecoveryLink(t *testing.T) {
 		handler    http.Handler
 		path, link string
 	}{
-		{single, "/p/AbCdEf12345?ref=ignored", "/p/AbCdEf12345"},
+		{single, "/p/AbCdEf12345?ref=ignored&after=https%3A%2F%2Fexample.test&highlights=private-token", "/p/AbCdEf12345"},
+		{single, "/p/AbCdEf12345?from=sample&after=https%3A%2F%2Fexample.test&highlights=02", "/p/AbCdEf12345?from=sample&amp;highlights=2"},
 		{gallery, "/p/AbCdEf12345?slide=2&from=sample&next=https://example.test", "/p/AbCdEf12345?from=sample&amp;slide=2"},
 		{gallery, "/stories/highlights/100123?slide=2", "/stories/highlights/100123?slide=2"},
 	} {
@@ -1223,5 +1225,25 @@ func TestPublicStatusUsesLocalObservationsAndIgnoresVisitorLimits(t *testing.T) 
 		strings.Contains(body, "private-metrics-token") || strings.Contains(body, "upstream_requests") ||
 		strings.Contains(body, "your connection has been rate limited") {
 		t.Fatalf("unexpected public status after limits, status %d and %d upstream calls", w.Code, calls.Load())
+	}
+}
+
+func TestMediaRecoveryKeepsProfileBoundPageCursor(t *testing.T) {
+	h := New(&pagingFixture{}, proxy.New(), testCachePolicy)
+	older := olderPostsLink(t, testRequest(h, "/sample"))
+	_, query, _ := strings.Cut(older, "?")
+	for _, source := range []string{"sample", "someoneelse"} {
+		w := testRequest(h, "/p/AbCdEf12345?"+query+"&from="+source+"&slide=2")
+		reload := regexp.MustCompile(`href="([^"]+)">reload this page</a>`).FindStringSubmatch(w.Body.String())
+		if len(reload) != 2 {
+			t.Fatalf("missing reload link for %s", source)
+		}
+		location, err := url.Parse(html.UnescapeString(reload[1]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (location.Query().Get("after") != "") != (source == "sample") {
+			t.Errorf("reload did not enforce cursor owner for %s", source)
+		}
 	}
 }

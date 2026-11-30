@@ -39,8 +39,11 @@ func searchPath(query string) string {
 		return ""
 	}
 	segments := strings.Split(strings.Trim(link.Path, "/"), "/")
-	if len(segments) == 3 && segments[0] == "stories" && segments[1] == "highlights" && instagram.ValidHighlightID(segments[2]) {
-		return "/stories/highlights/" + segments[2]
+	if segments[0] == "stories" && len(segments) > 1 {
+		if len(segments) == 3 && segments[1] == "highlights" && instagram.ValidHighlightID(segments[2]) {
+			return "/stories/highlights/" + segments[2]
+		}
+		return ""
 	}
 	if link.Host != "" && len(segments) == 3 && instagram.ValidUsername(segments[0]) {
 		segments = segments[1:]
