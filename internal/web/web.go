@@ -300,7 +300,7 @@ func (s *site) highlight(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return reelView{}, err
 		}
-		return newReelView(reel, "highlight")
+		return newReelView(reel, "highlight", "gramless-highlight-"+id)
 	})
 	if err != nil {
 		s.writeErrorWithBack(w, err, s.viewerBackURL(r, "", "highlight-"+id))
@@ -332,7 +332,7 @@ func (s *site) story(w http.ResponseWriter, r *http.Request) {
 		if ttl <= 0 {
 			return reelView{}, 0, instagram.ErrStoryUnavailable
 		}
-		view, err := newReelView(reel, "story")
+		view, err := newReelView(reel, "story", "")
 		return view, ttl, err
 	})
 	if err != nil {
@@ -345,8 +345,8 @@ func (s *site) story(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func newReelView(reel instagram.StoryReel, fallback string) (reelView, error) {
-	media := buildMediaViews(reel.Media, "")
+func newReelView(reel instagram.StoryReel, fallback, filename string) (reelView, error) {
+	media := buildMediaViews(reel.Media, filename)
 	if len(media) == 0 {
 		return reelView{}, instagram.ErrUpstream
 	}

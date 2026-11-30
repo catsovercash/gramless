@@ -589,8 +589,18 @@ func TestPublicHighlightRendersThroughMediaProxy(t *testing.T) {
 	if w.Code != http.StatusOK || !strings.Contains(body, "<h1>Launch</h1>") ||
 		!strings.Contains(body, `aria-label="media carousel"`) || !strings.Contains(body, `src="/proxy?ref=`) ||
 		!strings.Contains(body, `class="profile-back" href="/sample#highlight-100123"`) ||
+		!strings.Contains(body, `class="download-action" href="/proxy?ref=`) ||
+		!strings.Contains(body, `aria-label="download photo from slide 1"`) ||
 		strings.Contains(body, "download video") || strings.Contains(body, "fbcdn.net") {
 		t.Fatalf("highlight response %d: %s", w.Code, body)
+	}
+	w = testRequest(h, viewerLink(t, w, "/stories/highlights/100123?"))
+	body = w.Body.String()
+	if w.Code != http.StatusOK || !strings.Contains(body, `<video controls`) ||
+		!strings.Contains(body, `class="download-action" href="/proxy?ref=`) ||
+		!strings.Contains(body, `aria-label="download video from slide 2"`) ||
+		strings.Contains(body, "download photo") || strings.Contains(body, "fbcdn.net") {
+		t.Fatalf("highlight video response %d: %s", w.Code, body)
 	}
 }
 
