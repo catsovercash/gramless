@@ -236,3 +236,15 @@ func TestIndependentExpirationAndEvictionUnderTraffic(t *testing.T) {
 		t.Fatal("older grid survived its own deadline")
 	}
 }
+
+func TestStatsCountsOnlyRetainedEntries(t *testing.T) {
+	store := New[int](time.Minute, 2)
+	now := time.Unix(1000, 0)
+	store.now = func() time.Time { return now }
+	store.Set("expired", 1)
+	store.Store("retained", 2, nil, time.Minute, time.Minute)
+	now = now.Add(time.Minute)
+	if got := store.Stats().Entries; got != 1 {
+		t.Fatalf("entries = %d, want one retained stale entry", got)
+	}
+}

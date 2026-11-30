@@ -128,6 +128,7 @@ func (s *site) cachedProfile(ctx context.Context, username string, needLatest bo
 
 func (c *profileCache) stats() cache.Stats {
 	stats := c.refresh.Stats()
+	stats.Entries = c.info.Stats().Entries
 	stats.Hits = c.infoHits.Load()
 	stats.StaleHits = c.staleHits.Load()
 	return stats

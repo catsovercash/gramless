@@ -43,6 +43,7 @@ type Cache[T any] struct {
 }
 
 type Stats struct {
+	Entries   int    `json:"cache_entries"`
 	Hits      uint64 `json:"hits"`
 	StaleHits uint64 `json:"stale_hits"`
 	Shared    uint64 `json:"shared"`
@@ -313,6 +314,12 @@ func (c *Cache[T]) Stats() Stats {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	stats := c.stats
+	now := c.now()
+	for _, entry := range c.entries {
+		if now.Before(entry.expires) {
+			stats.Entries++
+		}
+	}
 	stats.StaleHits = c.staleHits.Load()
 	return stats
 }

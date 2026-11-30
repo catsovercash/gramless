@@ -14,12 +14,13 @@ type metadataMetrics struct {
 	RejectedRequests      uint64 `json:"rejected_requests"`
 	ClientLimitRejections uint64 `json:"client_limit_rejections"`
 	instagram.FetchStats
-	Requests       uint64      `json:"requests"`
-	Response429    uint64      `json:"response_429"`
-	ProfileCache   cache.Stats `json:"profile_cache"`
-	PostCache      cache.Stats `json:"post_cache"`
-	OlderCache     cache.Stats `json:"older_cache"`
-	HighlightCache cache.Stats `json:"highlight_cache"`
+	Requests        uint64      `json:"requests"`
+	Response429     uint64      `json:"response_429"`
+	LatestGridCache cache.Stats `json:"latest_grid_cache"`
+	ProfileCache    cache.Stats `json:"profile_cache"`
+	PostCache       cache.Stats `json:"post_cache"`
+	OlderCache      cache.Stats `json:"older_cache"`
+	HighlightCache  cache.Stats `json:"highlight_cache"`
 }
 
 func (s *site) serveMetrics(w http.ResponseWriter, media http.Handler) {
@@ -34,6 +35,7 @@ func (s *site) serveMetrics(w http.ResponseWriter, media http.Handler) {
 			Requests:              s.requests.Load(),
 			Response429:           s.limited.Load(),
 			ProfileCache:          s.profiles.stats(),
+			LatestGridCache:       s.profiles.latest.Stats(),
 			PostCache:             s.posts.Stats(),
 			OlderCache:            s.older.Stats(),
 			HighlightCache:        s.highlights.Stats(),
