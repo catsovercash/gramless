@@ -363,10 +363,16 @@ func TestRepeatedCDNRateLimitsPauseNewMediaFetches(t *testing.T) {
 		}
 	}
 	now = now.Add(10 * time.Second)
+	if !h.Stats().MediaCooldownActive {
+		t.Fatal("expected active CDN cooldown")
+	}
 	if w := serve(); w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), "this instance has been limited") || w.Header().Get("Retry-After") != "80" || calls != 2 {
 		t.Fatalf("cooldown response = %d %v after %d upstream calls", w.Code, w.Header(), calls)
 	}
 	now = now.Add(80 * time.Second)
+	if h.Stats().MediaCooldownActive {
+		t.Fatal("expected expired CDN cooldown")
+	}
 	if w := serve(); w.Code != http.StatusOK || calls != 3 {
 		t.Fatalf("expired cooldown response = %d after %d upstream calls", w.Code, calls)
 	}

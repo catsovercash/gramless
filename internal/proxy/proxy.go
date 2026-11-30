@@ -49,6 +49,7 @@ type Handler struct {
 
 // Stats contains aggregate media proxy activity.
 type Stats struct {
+	MediaCooldownActive bool `json:"media_cooldown_active"`
 	telemetry.ResponseTiming
 	Requests              uint64      `json:"requests"`
 	UpstreamRequests      uint64      `json:"upstream_requests"`
@@ -61,6 +62,7 @@ type Stats struct {
 
 func (h *Handler) Stats() Stats {
 	return Stats{
+		MediaCooldownActive:   h.mediaCooldownFailure().status != 0,
 		ResponseTiming:        h.latency.Snapshot(),
 		Requests:              h.requests.Load(),
 		UpstreamRequests:      h.upstreamRequests.Load(),
