@@ -3,6 +3,7 @@ package cache
 import (
 	"context"
 	"errors"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -187,5 +188,51 @@ func TestStaleFallbackNeverExtendsExpiry(t *testing.T) {
 	}
 	if stats := c.Stats(); stats.StaleHits != 3 {
 		t.Fatalf("expected three stale hits, got %+v", stats)
+	}
+}
+
+func TestIndependentExpirationAndEvictionUnderTraffic(t *testing.T) {
+	info := New[int](15*time.Minute, 64)
+	latest := New[int](5*time.Minute, 64)
+	older := New[int](30*time.Minute, 64)
+	var minute atomic.Int64
+	clock := func() time.Time { return time.Unix(minute.Load()*60, 0) }
+	for _, store := range []*Cache[int]{info, latest, older} {
+		store.now = clock
+		store.Set("popular", 1)
+	}
+
+	// Distinct grid keys put pressure on only the latest grid store.
+	for round := range 20 {
+		minute.Store(int64(round))
+		var visitors sync.WaitGroup
+		for client := range 16 {
+			visitors.Add(1)
+			go func() {
+				defer visitors.Done()
+				key := strconv.Itoa(round*16 + client)
+				info.Get("popular")
+				older.Get("popular")
+				if _, err := latest.GetOrLoad(context.Background(), key, func(context.Context) (int, error) {
+					return client, nil
+				}); err != nil {
+					t.Error(err)
+				}
+			}()
+		}
+		visitors.Wait()
+		if round == 4 && (latest.Peek("popular").Present || !info.Peek("popular").Fresh || !older.Peek("popular").Fresh) {
+			t.Fatal("grid eviction affected other stores or retained the earliest-expiring grid")
+		}
+		if round == 15 && (info.Peek("popular").Present || !older.Peek("popular").Fresh) {
+			t.Fatal("profile and older grid did not expire independently")
+		}
+		if len(latest.entries) > latest.capacity {
+			t.Fatalf("latest grid grew to %d entries", len(latest.entries))
+		}
+	}
+	minute.Store(30)
+	if older.Peek("popular").Present {
+		t.Fatal("older grid survived its own deadline")
 	}
 }
