@@ -41,6 +41,8 @@ type Handler struct {
 	previews              *previewCache
 	requests              atomic.Uint64
 	upstreamRequests      atomic.Uint64
+	admittedFetches       atomic.Uint64
+	cooldownRejections    atomic.Uint64
 	upstreamRateLimited   atomic.Uint64
 	bytesServed           atomic.Uint64
 	streamLimitRejections atomic.Uint64
@@ -49,7 +51,10 @@ type Handler struct {
 
 // Stats contains aggregate media proxy activity.
 type Stats struct {
-	MediaCooldownActive bool `json:"media_cooldown_active"`
+	IncomingRequests        uint64 `json:"incoming_requests"`
+	AdmittedUpstreamFetches uint64 `json:"admitted_upstream_fetches"`
+	RejectedUpstreamFetches uint64 `json:"rejected_upstream_fetches"`
+	MediaCooldownActive     bool   `json:"media_cooldown_active"`
 	telemetry.ResponseTiming
 	Requests              uint64      `json:"requests"`
 	UpstreamRequests      uint64      `json:"upstream_requests"`
@@ -61,16 +66,21 @@ type Stats struct {
 }
 
 func (h *Handler) Stats() Stats {
+	requests := h.requests.Load()
+	streamRejections := h.streamLimitRejections.Load()
 	return Stats{
-		MediaCooldownActive:   h.mediaCooldownFailure().status != 0,
-		ResponseTiming:        h.latency.Snapshot(),
-		Requests:              h.requests.Load(),
-		UpstreamRequests:      h.upstreamRequests.Load(),
-		UpstreamRateLimited:   h.upstreamRateLimited.Load(),
-		BytesServed:           h.bytesServed.Load(),
-		ActiveStreams:         len(h.streams),
-		StreamLimitRejections: h.streamLimitRejections.Load(),
-		Cache:                 h.previews.stats(),
+		IncomingRequests:        requests,
+		AdmittedUpstreamFetches: h.admittedFetches.Load(),
+		RejectedUpstreamFetches: streamRejections + h.cooldownRejections.Load(),
+		MediaCooldownActive:     h.mediaCooldownFailure().status != 0,
+		ResponseTiming:          h.latency.Snapshot(),
+		Requests:                requests,
+		UpstreamRequests:        h.upstreamRequests.Load(),
+		UpstreamRateLimited:     h.upstreamRateLimited.Load(),
+		BytesServed:             h.bytesServed.Load(),
+		ActiveStreams:           len(h.streams),
+		StreamLimitRejections:   streamRejections,
+		Cache:                   h.previews.stats(),
 	}
 }
 
@@ -322,6 +332,7 @@ func (h *Handler) observeCDNResponse(resp *http.Response) mediaFailure {
 
 func (h *Handler) fetchMedia(req *http.Request) (*http.Response, mediaFailure) {
 	if failure := h.mediaCooldownFailure(); failure.status != 0 {
+		h.cooldownRejections.Add(1)
 		return nil, failure
 	}
 	select {
@@ -330,6 +341,7 @@ func (h *Handler) fetchMedia(req *http.Request) (*http.Response, mediaFailure) {
 		h.streamLimitRejections.Add(1)
 		return nil, mediaFailure{status: http.StatusServiceUnavailable, message: "gramless is busy. try again shortly."}
 	}
+	h.admittedFetches.Add(1)
 	release := func() { <-h.streams }
 	resp, err := h.client.Do(req)
 	if err != nil {

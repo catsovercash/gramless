@@ -11,8 +11,11 @@ import (
 )
 
 type metadataMetrics struct {
-	RejectedRequests      uint64 `json:"rejected_requests"`
-	ClientLimitRejections uint64 `json:"client_limit_rejections"`
+	IncomingRequests        uint64 `json:"incoming_requests"`
+	AdmittedRequests        uint64 `json:"admitted_requests"`
+	RejectedUpstreamFetches uint64 `json:"rejected_upstream_fetches"`
+	RejectedRequests        uint64 `json:"rejected_requests"`
+	ClientLimitRejections   uint64 `json:"client_limit_rejections"`
 	instagram.FetchStats
 	Requests        uint64      `json:"requests"`
 	Response429     uint64      `json:"response_429"`
@@ -24,15 +27,20 @@ type metadataMetrics struct {
 }
 
 func (s *site) serveMetrics(w http.ResponseWriter, media http.Handler) {
+	admitted := s.requests.Load()
 	snapshot := struct {
-		UptimeSeconds int64           `json:"uptime_seconds"`
-		Metadata      metadataMetrics `json:"metadata"`
-		Media         proxy.Stats     `json:"media"`
+		IncomingRequests uint64          `json:"incoming_requests"`
+		UptimeSeconds    int64           `json:"uptime_seconds"`
+		Metadata         metadataMetrics `json:"metadata"`
+		Media            proxy.Stats     `json:"media"`
 	}{
-		UptimeSeconds: int64(time.Since(s.startedAt) / time.Second),
+		IncomingRequests: s.incoming.Load(),
+		UptimeSeconds:    int64(time.Since(s.startedAt) / time.Second),
 		Metadata: metadataMetrics{
 			ClientLimitRejections: s.clientLimitRejections.Load(),
-			Requests:              s.requests.Load(),
+			Requests:              admitted,
+			AdmittedRequests:      admitted,
+			IncomingRequests:      s.metadataIncoming.Load(),
 			Response429:           s.limited.Load(),
 			ProfileCache:          s.profiles.stats(),
 			LatestGridCache:       s.profiles.latest.Stats(),
@@ -45,7 +53,8 @@ func (s *site) serveMetrics(w http.ResponseWriter, media http.Handler) {
 		snapshot.Metadata.FetchStats = reporter.Stats()
 	}
 	rejections := snapshot.Metadata.ThrottleRejections
-	snapshot.Metadata.RejectedRequests = snapshot.Metadata.ClientLimitRejections + rejections.Cooldown + rejections.QueueFull + rejections.Budget
+	snapshot.Metadata.RejectedUpstreamFetches = rejections.Cooldown + rejections.QueueFull + rejections.Budget
+	snapshot.Metadata.RejectedRequests = snapshot.Metadata.ClientLimitRejections + snapshot.Metadata.RejectedUpstreamFetches
 	if reporter, ok := media.(interface{ Stats() proxy.Stats }); ok {
 		snapshot.Media = reporter.Stats()
 	}

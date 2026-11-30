@@ -31,6 +31,7 @@ type clientLimiter struct {
 
 func (s *site) limitClient(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		s.metadataIncoming.Add(1)
 		client := s.clients.address(r)
 		release, retry := s.clients.acquire(client, time.Now())
 		if release == nil {
@@ -41,6 +42,7 @@ func (s *site) limitClient(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		defer release()
+		s.requests.Add(1)
 		next(w, r)
 	}
 }

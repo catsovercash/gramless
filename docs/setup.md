@@ -106,3 +106,9 @@ GRAMLESS_LIVE_PROFILE=nasa go test -count=1 -v ./internal/instagram -run '^TestL
 the check fetches the profile and probes one preview image and one post when available. set `GRAMLESS_LIVE_POST` to select a specific public shortcode. github actions reads the same optional variable from repository variables.
 
 the self-hosting setup was inspired by [pinless](https://github.com/bunk-im/pinless).
+
+the top-level `incoming_requests` counts all requests, including metrics scrapes, and `uptime_seconds` measures time since the instance initialized. `metadata.incoming_requests` counts visits to metadata routes before the visitor limit, while `metadata.admitted_requests` counts those that passed it. `media.incoming_requests` counts visits to the media proxy.
+
+each section reports `admitted_upstream_fetches` and `rejected_upstream_fetches` at the outbound admission stage. cached responses and coalesced waiters may need no upstream fetch. actual network round trips are counted in `upstream_requests`, including redirect hops. a metadata redirect hop can also be rejected by the budget after the fetch was admitted.
+
+`metadata.budget_used` and `metadata.budget_remaining` measure the rolling allowance. `metadata.budget_reset_at` is the UTC time an exhausted budget first frees a slot, or null when a slot is already available. `metadata.consecutive_rate_limits` tracks repeated HTTP and GraphQL rate-limit responses, including responses with Retry-After. `media.media_cooldown_active` indicates a pause on new CDN fetches. each content cache reports `cache_entries`, including entries still eligible for stale fallback.

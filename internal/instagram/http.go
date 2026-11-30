@@ -29,6 +29,7 @@ type HTTPProvider struct {
 	bootstrap       *cache.Cache[anonymousTokens]
 	throttle        *requestThrottle
 	requests        atomic.Uint64
+	admittedFetches atomic.Uint64
 	limited         atomic.Uint64
 	graphqlLimited  atomic.Uint64
 	login           atomic.Uint64
@@ -40,10 +41,11 @@ type HTTPProvider struct {
 }
 
 type FetchStats struct {
-	ConsecutiveRateLimits uint64     `json:"consecutive_rate_limits"`
-	BudgetResetAt         *time.Time `json:"budget_reset_at"`
-	BudgetRemaining       int        `json:"budget_remaining"`
-	BudgetUsed            int        `json:"budget_used"`
+	AdmittedUpstreamFetches uint64     `json:"admitted_upstream_fetches"`
+	ConsecutiveRateLimits   uint64     `json:"consecutive_rate_limits"`
+	BudgetResetAt           *time.Time `json:"budget_reset_at"`
+	BudgetRemaining         int        `json:"budget_remaining"`
+	BudgetUsed              int        `json:"budget_used"`
 	telemetry.ResponseTiming
 	ThrottleRejections         ThrottleRejections `json:"throttle_rejections"`
 	RateLimitEvents            RateLimitEvents    `json:"rate_limit_events_by_operation"`
@@ -63,11 +65,12 @@ type FetchStats struct {
 
 func (h *HTTPProvider) Stats() FetchStats {
 	stats := FetchStats{
-		ConsecutiveRateLimits: h.throttle.consecutiveLimits.Load(),
-		ThrottleRejections:    h.throttle.rejectionStats(),
-		ResponseTiming:        h.latency.Snapshot(),
-		RateLimitEvents:       h.rateLimitEvents.snapshot(),
-		QueueOccupancy:        len(h.throttle.pending), QueueCapacity: cap(h.throttle.pending),
+		AdmittedUpstreamFetches: h.admittedFetches.Load(),
+		ConsecutiveRateLimits:   h.throttle.consecutiveLimits.Load(),
+		ThrottleRejections:      h.throttle.rejectionStats(),
+		ResponseTiming:          h.latency.Snapshot(),
+		RateLimitEvents:         h.rateLimitEvents.snapshot(),
+		QueueOccupancy:          len(h.throttle.pending), QueueCapacity: cap(h.throttle.pending),
 		UpstreamRequests: h.requests.Load(), UpstreamRateLimited: h.limited.Load(),
 		UpstreamGraphQLRateLimited: h.graphqlLimited.Load(), UpstreamLoginRequired: h.login.Load(), UpstreamTimeout: h.timeouts.Load(),
 		UpstreamNetworkError: h.network.Load(), UpstreamUnexpectedResponse: h.unexpected.Load(),
@@ -314,6 +317,7 @@ func (h *HTTPProvider) fetch(req *http.Request) ([]byte, http.Header, error) {
 		return nil, nil, err
 	}
 	defer release()
+	h.admittedFetches.Add(1)
 
 	req.Header.Set("User-Agent", h.userAgent)
 	req.Header.Set("Accept-Language", "en-US,en;q=0.9")

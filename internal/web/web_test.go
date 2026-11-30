@@ -58,7 +58,10 @@ func TestMetricsDistinguishesUpstreamLimitsFromCooldownResponses(t *testing.T) {
 		t.Fatalf("metrics: status %d, headers %v, body %s", w.Code, w.Header(), w.Body)
 	}
 	var result struct {
-		Metadata struct {
+		IncomingRequests uint64 `json:"incoming_requests"`
+		Metadata         struct {
+			AdmittedFetches  uint64 `json:"admitted_upstream_fetches"`
+			RejectedFetches  uint64 `json:"rejected_upstream_fetches"`
 			Requests         uint64
 			UpstreamRequests uint64      `json:"upstream_requests"`
 			Upstream429      uint64      `json:"upstream_429"`
@@ -73,7 +76,7 @@ func TestMetricsDistinguishesUpstreamLimitsFromCooldownResponses(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := result.Metadata
-	if m.Requests != 4 || m.UpstreamRequests != 2 || m.Upstream429 != 1 || m.Response429 != 2 ||
+	if result.IncomingRequests != 6 || m.AdmittedFetches != 2 || m.RejectedFetches != 1 || m.Requests != 4 || m.UpstreamRequests != 2 || m.Upstream429 != 1 || m.Response429 != 2 ||
 		m.ProfileCache.Hits != 1 || result.Media.Requests != 1 {
 		t.Fatalf("unexpected counters %+v", result)
 	}
@@ -906,7 +909,7 @@ func TestMetricsCountClientAdmissionRejections(t *testing.T) {
 	if err := json.Unmarshal(testRequest(h, "/-/metrics").Body.Bytes(), &metrics); err != nil {
 		t.Fatal(err)
 	}
-	if m := metrics.Metadata; m.RejectedRequests != 1 || m.ClientLimitRejections != 1 || m.Response429 != 1 {
+	if m := metrics.Metadata; m.RejectedRequests != 1 || m.ClientLimitRejections != 1 || m.Response429 != 1 || m.IncomingRequests != clientRequests+1 || m.AdmittedRequests != clientRequests || m.RejectedUpstreamFetches != 0 {
 		t.Fatalf("unexpected rejection counters: %+v", m)
 	}
 }

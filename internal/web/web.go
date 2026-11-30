@@ -42,6 +42,8 @@ var (
 const missingTTL = 30 * time.Second
 
 type site struct {
+	incoming              atomic.Uint64
+	metadataIncoming      atomic.Uint64
 	startedAt             time.Time
 	page                  *template.Template
 	provider              instagram.Provider
@@ -164,6 +166,7 @@ func New(provider instagram.Provider, media *proxy.Handler, policy CachePolicy) 
 	mux.HandleFunc("GET /static/gramless.svg", serveIcon)
 	mux.HandleFunc("GET /static/fonts/{font}", serveFont)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.incoming.Add(1)
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; media-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -192,7 +195,6 @@ func (s *site) home(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *site) profile(w http.ResponseWriter, r *http.Request) {
-	s.requests.Add(1)
 	username := strings.ToLower(r.PathValue("username"))
 	if !instagram.ValidUsername(username) {
 		s.writeError(w, instagram.ErrNotFound)
@@ -251,7 +253,6 @@ func (s *site) profile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *site) post(w http.ResponseWriter, r *http.Request) {
-	s.requests.Add(1)
 	shortcode := r.PathValue("shortcode")
 	if !instagram.ValidShortcode(shortcode) {
 		s.writeError(w, instagram.ErrNotFound)
@@ -315,7 +316,6 @@ func buildMediaViews(items []instagram.Media, filename string) []mediaView {
 }
 
 func (s *site) highlight(w http.ResponseWriter, r *http.Request) {
-	s.requests.Add(1)
 	id := r.PathValue("id")
 	provider, ok := s.provider.(instagram.HighlightsProvider)
 	if !ok || !instagram.ValidHighlightID(id) {
