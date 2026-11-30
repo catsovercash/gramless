@@ -409,7 +409,7 @@ func (s *site) errorDetails(w http.ResponseWriter, err error) (status int, title
 			}
 			w.Header().Set("Retry-After", retryAt.Format(http.TimeFormat))
 		}
-		return http.StatusTooManyRequests, "instagram rate limit reached", "please try again later."
+		return http.StatusTooManyRequests, "this instance has been limited", "instagram lookups from this gramless instance are temporarily paused. please try again later."
 	case errors.Is(err, instagram.ErrLoginRequired):
 		return http.StatusBadGateway, "instagram requested sign-in", "instagram requested sign-in from this gramless instance."
 	case errors.Is(err, instagram.ErrUpstreamTimeout):

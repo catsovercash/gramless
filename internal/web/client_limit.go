@@ -37,7 +37,7 @@ func (s *site) limitClient(next http.HandlerFunc) http.HandlerFunc {
 			w.Header().Set("Retry-After", strconv.Itoa(int((retry+time.Second-1)/time.Second)))
 			s.limited.Add(1)
 			s.clientLimitRejections.Add(1)
-			s.render(w, http.StatusTooManyRequests, pageData{Title: "too many requests", Message: "please try again shortly."})
+			s.render(w, http.StatusTooManyRequests, pageData{Title: "this instance has been limited", Message: "this instance is temporarily limiting requests from your connection. please try again shortly."})
 			return
 		}
 		defer release()

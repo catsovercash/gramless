@@ -550,7 +550,7 @@ func TestOlderPostsRateLimitPreservesProfile(t *testing.T) {
 	h := New(provider, proxy.New(), testCachePolicy)
 	olderPath := olderPostsLink(t, testRequest(h, "/sample"))
 	w := testRequest(h, olderPath)
-	if w.Code != 429 || !strings.Contains(w.Body.String(), "instagram rate limit reached") ||
+	if w.Code != 429 || !strings.Contains(w.Body.String(), "this instance has been limited") ||
 		w.Header().Get("Retry-After") != wantHeader ||
 		!strings.Contains(w.Body.String(), "@sample") || strings.Contains(w.Body.String(), `rel="next"`) {
 		t.Fatalf("rate-limited page: status %d, body %s", w.Code, w.Body)
