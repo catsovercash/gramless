@@ -7,11 +7,11 @@ the docker compose service publishes port 8080 on the host’s loopback interfac
 | variable | default | purpose |
 | --- | --- | --- |
 | `PORT` | `8080` | http port when running the go server directly |
-| `CACHE_PROFILE_TTL` | `4m` | fresh lifetime for profile metadata |
-| `CACHE_LATEST_TTL` | `4m` | fresh lifetime for the latest posts grid |
-| `CACHE_GRID_TTL` | `5m` | fresh lifetime for older grid pages |
-| `CACHE_POST_TTL` | `8m` | fresh lifetime for individual posts |
-| `CACHE_STALE_TTL` | `2m` | maximum time to serve a previously successful lookup after its fresh lifetime when a refresh fails temporarily. set to `0s` to disable. |
+| `CACHE_PROFILE_TTL` | `15m` | fresh lifetime for profile metadata |
+| `CACHE_LATEST_TTL` | `5m` | fresh lifetime for the latest posts grid |
+| `CACHE_GRID_TTL` | `30m` | fresh lifetime for older grid pages |
+| `CACHE_POST_TTL` | `30m` | fresh lifetime for individual posts |
+| `CACHE_STALE_TTL` | `5m` | maximum time to serve a previously successful lookup after its fresh lifetime when a refresh fails temporarily. set to `0s` to disable. |
 | `CACHE_TTL` | unset | legacy fallback for any unset profile, latest grid, older grid, or post ttl |
 | `INSTAGRAM_REQUEST_BUDGET` | `300` | maximum outbound metadata requests per rolling window, including redirects |
 | `INSTAGRAM_BUDGET_WINDOW` | `15m` | duration of the rolling metadata request window |
@@ -25,6 +25,8 @@ the docker compose service publishes port 8080 on the host’s loopback interfac
 | `HTTP_PROXY` | direct | optional http(s) proxy for instagram metadata. media uses direct connections with public ip validation. |
 
 instagram sees the instance’s outbound ip. if you host gramless on your home connection, that is usually your home public ip. public instance operators can see incoming requests. sponsored posts published by an account can still appear in its public grid.
+
+the cache lifetimes are starting values for gramless. instagram controls the availability of its pages and media links. profile information and the latest grid have separate freshness windows. a successful profile fetch can refresh both because instagram returns them together.
 
 ## concurrent visitors
 
