@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -17,6 +18,7 @@ type entry[T any] struct {
 	err        error
 	freshUntil time.Time
 	expires    time.Time
+	stale      bool
 }
 
 type pendingLoad[T any] struct {
@@ -25,22 +27,25 @@ type pendingLoad[T any] struct {
 	waiters int
 	value   T
 	err     error
+	stale   bool
 }
 
 type Cache[T any] struct {
-	mu       sync.Mutex
-	entries  map[string]entry[T]
-	pending  map[string]*pendingLoad[T]
-	ttl      time.Duration
-	capacity int
-	now      func() time.Time
-	stats    Stats
+	mu        sync.Mutex
+	entries   map[string]entry[T]
+	pending   map[string]*pendingLoad[T]
+	ttl       time.Duration
+	capacity  int
+	now       func() time.Time
+	stats     Stats
+	staleHits atomic.Uint64
 }
 
 type Stats struct {
-	Hits   uint64 `json:"hits"`
-	Shared uint64 `json:"shared"`
-	Loads  uint64 `json:"loads"`
+	Hits      uint64 `json:"hits"`
+	StaleHits uint64 `json:"stale_hits"`
+	Shared    uint64 `json:"shared"`
+	Loads     uint64 `json:"loads"`
 }
 
 func New[T any](ttl time.Duration, capacity int) *Cache[T] {
@@ -55,18 +60,30 @@ func (c *Cache[T]) Get(key string) (T, bool) {
 	defer c.mu.Unlock()
 	if e, ok := c.get(key); ok && c.now().Before(e.freshUntil) && e.err == nil {
 		c.stats.Hits++
+		if e.stale {
+			c.staleHits.Add(1)
+		}
 		return e.value, true
 	}
 	var zero T
 	return zero, false
 }
 
-// Peek reads a retained result, including stale values, without loading it.
-func (c *Cache[T]) Peek(key string) (T, error, bool, bool) {
+type Snapshot[T any] struct {
+	Value   T
+	Err     error
+	Present bool
+	Fresh   bool
+	Stale   bool
+}
+
+// Peek reads a retained result, including stale values, without recording a hit.
+func (c *Cache[T]) Peek(key string) Snapshot[T] {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e, ok := c.get(key)
-	return e.value, e.err, ok && c.now().Before(e.freshUntil), ok
+	fresh := ok && c.now().Before(e.freshUntil)
+	return Snapshot[T]{Value: e.value, Err: e.err, Present: ok, Fresh: fresh, Stale: ok && (e.stale || !fresh)}
 }
 
 // Store records a result with separate fresh and stale lifetimes.
@@ -86,6 +103,7 @@ func (c *Cache[T]) DelayRefresh(key string, delay time.Duration) {
 	defer c.mu.Unlock()
 	if e, ok := c.get(key); ok && e.err == nil && !c.now().Before(e.freshUntil) {
 		e.freshUntil = minTime(c.now().Add(delay), e.expires)
+		e.stale = true
 		c.entries[key] = e
 	}
 }
@@ -177,6 +195,9 @@ func (c *Cache[T]) getOrLoad(ctx context.Context, key string, policy StalePolicy
 	c.mu.Lock()
 	if e, ok := c.get(key); ok && c.now().Before(e.freshUntil) {
 		c.stats.Hits++
+		if e.stale {
+			c.staleHits.Add(1)
+		}
 		c.mu.Unlock()
 		return e.value, e.err
 	}
@@ -210,6 +231,9 @@ func (c *Cache[T]) getOrLoad(ctx context.Context, key string, policy StalePolicy
 		var zero T
 		return zero, ctx.Err()
 	case <-call.done:
+		if call.stale {
+			c.staleHits.Add(1)
+		}
 		return call.value, call.err
 	}
 }
@@ -239,6 +263,8 @@ func (c *Cache[T]) load(ctx context.Context, key string, call *pendingLoad[T], p
 				c.set(key, call.value, nil, ttl, max(policy.Window, 0))
 			case allowStale && exists && stale.err == nil:
 				stale.freshUntil = minTime(c.now().Add(policy.RetryDelay), stale.expires)
+				stale.stale = true
+				call.stale = true
 				c.entries[key] = stale
 				call.value, call.err = stale.value, nil
 			default:
@@ -259,5 +285,7 @@ func (c *Cache[T]) load(ctx context.Context, key string, call *pendingLoad[T], p
 func (c *Cache[T]) Stats() Stats {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.stats
+	stats := c.stats
+	stats.StaleHits = c.staleHits.Load()
+	return stats
 }

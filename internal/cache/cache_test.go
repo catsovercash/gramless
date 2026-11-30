@@ -185,4 +185,7 @@ func TestStaleFallbackNeverExtendsExpiry(t *testing.T) {
 	if _, err := get(); !errors.Is(err, transient) {
 		t.Fatalf("fallback extended its hard expiry, returned %v", err)
 	}
+	if stats := c.Stats(); stats.StaleHits != 3 {
+		t.Fatalf("expected three stale hits, got %+v", stats)
+	}
 }

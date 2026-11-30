@@ -829,3 +829,27 @@ func TestLatestGridRefreshHonorsAccessRestrictionsWhileProfileIsFresh(t *testing
 		t.Fatalf("profile reappeared after access was revoked, status %d", w.Code)
 	}
 }
+
+func TestMetricsCountStaleProfileAndGridOncePerResponse(t *testing.T) {
+	p := &fixtureProvider{}
+	h := New(p, proxy.New(), CachePolicy{ProfileTTL: time.Nanosecond, StaleTTL: time.Minute})
+	if w := testRequest(h, "/sample"); w.Code != http.StatusOK {
+		t.Fatalf("warming profile returned %d", w.Code)
+	}
+	p.err = instagram.ErrUpstreamTimeout
+	for range 2 {
+		if w := testRequest(h, "/sample"); w.Code != http.StatusOK {
+			t.Fatalf("stale profile returned %d", w.Code)
+		}
+	}
+	var metrics struct {
+		Metadata metadataMetrics
+	}
+	w := testRequest(h, "/-/metrics")
+	if err := json.Unmarshal(w.Body.Bytes(), &metrics); err != nil {
+		t.Fatal(err)
+	}
+	if got := metrics.Metadata.ProfileCache.StaleHits; got != 2 {
+		t.Fatalf("expected two stale profile hits, got %d", got)
+	}
+}

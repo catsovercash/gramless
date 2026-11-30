@@ -21,25 +21,29 @@ func profileGrid(profile instagram.Profile) latestGrid {
 }
 
 type profileCache struct {
-	mu       sync.Mutex
-	info     *cache.Cache[instagram.Profile]
-	latest   *cache.Cache[latestGrid]
-	refresh  *cache.Cache[instagram.Profile]
-	infoHits atomic.Uint64
+	mu        sync.Mutex
+	info      *cache.Cache[instagram.Profile]
+	latest    *cache.Cache[latestGrid]
+	refresh   *cache.Cache[instagram.Profile]
+	infoHits  atomic.Uint64
+	staleHits atomic.Uint64
 }
 
 func (s *site) cachedProfile(ctx context.Context, username string, needLatest bool) (instagram.Profile, error) {
 	c := &s.profiles
 	c.mu.Lock()
-	profile, verdict, fresh, _ := c.info.Peek(username)
-	grid, _, gridFresh, gridRetained := c.latest.Peek(username)
-	if fresh && (verdict != nil || !needLatest || gridFresh) {
+	info := c.info.Peek(username)
+	grid := c.latest.Peek(username)
+	if info.Fresh && (info.Err != nil || !needLatest || grid.Fresh) {
 		c.infoHits.Add(1)
 		c.mu.Unlock()
-		if gridRetained {
-			profile = withGrid(profile, grid)
+		if info.Err == nil && (info.Stale || (needLatest && grid.Stale)) {
+			c.staleHits.Add(1)
 		}
-		return profile, verdict
+		if grid.Present {
+			info.Value = withGrid(info.Value, grid.Value)
+		}
+		return info.Value, info.Err
 	}
 	c.mu.Unlock()
 
@@ -54,7 +58,7 @@ func (s *site) cachedProfile(ctx context.Context, username string, needLatest bo
 			profile.Posts = nil
 			profile.PostsUnavailable = false
 			c.info.Store(username, profile, nil, s.cachePolicy.ProfileTTL, s.stalePolicy.Window)
-			if _, _, _, retained := c.latest.Peek(username); grid.unavailable && retained {
+			if grid.unavailable && c.latest.Peek(username).Present {
 				c.latest.DelayRefresh(username, s.stalePolicy.RetryDelay)
 			} else {
 				c.latest.Store(username, grid, nil, s.cachePolicy.LatestTTL, s.stalePolicy.Window)
@@ -79,19 +83,25 @@ func (s *site) cachedProfile(ctx context.Context, username string, needLatest bo
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	staleInfo := false
 	if err != nil {
-		var retained bool
-		profile, verdict, _, retained = c.info.Peek(username)
-		if verdict != nil {
-			return instagram.Profile{}, verdict
+		info := c.info.Peek(username)
+		if info.Err != nil {
+			return instagram.Profile{}, info.Err
 		}
-		if !retained {
+		if !info.Present {
 			return instagram.Profile{}, err
 		}
+		profile, staleInfo = info.Value, info.Stale
 	}
-	if grid, _, _, retained := c.latest.Peek(username); retained {
-		return withGrid(profile, grid), nil
+	grid = c.latest.Peek(username)
+	if staleInfo || (needLatest && grid.Stale) {
+		c.staleHits.Add(1)
 	}
+	if grid.Present {
+		return withGrid(profile, grid.Value), nil
+	}
+
 	if !needLatest {
 		return profile, nil
 	}
@@ -101,6 +111,7 @@ func (s *site) cachedProfile(ctx context.Context, username string, needLatest bo
 func (c *profileCache) stats() cache.Stats {
 	stats := c.refresh.Stats()
 	stats.Hits = c.infoHits.Load()
+	stats.StaleHits = c.staleHits.Load()
 	return stats
 }
 

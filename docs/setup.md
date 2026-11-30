@@ -81,7 +81,7 @@ metadata `queue_occupancy` counts active and waiting metadata lookups, and `queu
 
 metadata and media each report `upstream_average_response_ms` and `upstream_timed_responses`. these measure time to response headers for completed upstream round trips, including redirects and error responses with headers. queue time, body transfers, cache hits, and requests that never received headers are outside this measurement.
 
-cache `hits` count retained results, `shared` counts requests that joined a fetch in progress, and `loads` counts new cache loads. the endpoint is reachable wherever gramless is exposed. it returns aggregate counts without ips, usernames, or urls. counters reset on restart.
+cache `hits` count retained results, `shared` counts requests that joined a fetch in progress, and `loads` counts new cache loads. `stale_hits` counts retained results served after their normal freshness ends, including during refresh backoff. the profile counter records a stale hit when either the profile information or the displayed latest grid is stale. the endpoint is reachable wherever gramless is exposed. it returns aggregate counts without ips, usernames, or urls. counters reset on restart.
 
 ## instagram provider
 
