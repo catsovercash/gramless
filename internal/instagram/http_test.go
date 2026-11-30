@@ -427,3 +427,31 @@ func TestHighlightReadsExactPublicReel(t *testing.T) {
 		t.Fatalf("highlight = %+v, error %v", highlight, err)
 	}
 }
+
+func TestGraphQLRestrictionsUseMetadataCooldown(t *testing.T) {
+	for _, tc := range []struct {
+		body   string
+		status int
+		want   error
+	}{
+		{`for (;;);{"errors":[{"extensions":{"code":"RATE_LIMIT_EXCEEDED"}}]}`, 200, ErrRateLimited},
+		{`{"errors":[{"code":613}]}`, 403, ErrRateLimited},
+		{`{"require_login":true}`, 403, ErrLoginRequired},
+		{`{"error":"login_required"}`, 200, ErrLoginRequired},
+		{`{"data":{"message":"too many requests"}}`, 200, nil},
+	} {
+		p := NewHTTPProvider(&http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+		})}, "")
+		req, err := http.NewRequest(http.MethodPost, origin+"/api/graphql", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, got := p.fetch(req); !errors.Is(got, tc.want) {
+			t.Fatalf("%s returned %v, want %v", tc.body, got, tc.want)
+		}
+		if tc.want == ErrRateLimited && (p.throttle.cooldown(p.throttle.now()) == nil || p.Stats().UpstreamGraphQLRateLimited != 1) {
+			t.Fatalf("GraphQL limit did not activate cooldown and metrics: %s", tc.body)
+		}
+	}
+}

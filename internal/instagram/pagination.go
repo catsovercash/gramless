@@ -113,9 +113,63 @@ func (h *HTTPProvider) GetProfilePosts(ctx context.Context, profile Profile, aft
 			}
 		}
 	}
-	body = bytes.TrimPrefix(bytes.TrimSpace(body), []byte("for (;;);"))
+	body = graphqlJSON(body)
 	if json.Unmarshal(body, &response) != nil || len(response.Errors) > 0 || response.Data.Node.Timeline == nil {
 		return PostPage{}, h.upstreamFailure(ErrUnexpectedResponse)
 	}
 	return response.Data.Node.Timeline.page(), nil
+}
+
+func graphqlJSON(body []byte) []byte {
+	return bytes.TrimPrefix(bytes.TrimSpace(body), []byte("for (;;);"))
+}
+
+type graphqlError struct {
+	Code             json.RawMessage
+	Message          string
+	ErrorSummary     string `json:"errorSummary"`
+	ErrorDescription string `json:"errorDescription"`
+}
+
+func graphQLRestriction(body []byte) error {
+	var response struct {
+		graphqlError
+		Error        json.RawMessage
+		RequireLogin bool `json:"require_login"`
+		Errors       []struct {
+			graphqlError
+			Extensions graphqlError
+		}
+	}
+	if json.Unmarshal(graphqlJSON(body), &response) != nil {
+		return nil
+	}
+	if response.RequireLogin {
+		return ErrLoginRequired
+	}
+	if len(response.Code) == 0 {
+		response.Code = response.Error
+	}
+	reason := response.graphqlError.restriction()
+	for _, item := range response.Errors {
+		for _, candidate := range []error{item.restriction(), item.Extensions.restriction()} {
+			if candidate == ErrLoginRequired || reason == nil {
+				reason = candidate
+			}
+		}
+	}
+	return reason
+}
+
+func (e graphqlError) restriction() error {
+	for _, value := range []string{strings.Trim(string(e.Code), `"`), e.Message, e.ErrorSummary, e.ErrorDescription} {
+		switch strings.ToLower(strings.Trim(strings.TrimSpace(value), ".!")) {
+		case "login_required", "login required", "please log in to continue":
+			return ErrLoginRequired
+		case "4", "17", "32", "613", "429", "rate_limited", "rate_limit_exceeded", "throttled",
+			"rate limit exceeded", "too many requests", "please wait a few minutes before you try again":
+			return ErrRateLimited
+		}
+	}
+	return nil
 }

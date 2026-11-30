@@ -23,21 +23,23 @@ const (
 
 // HTTPProvider reads the data that Instagram embeds in its public web pages.
 type HTTPProvider struct {
-	client     http.Client
-	userAgent  string
-	bootstrap  *cache.Cache[anonymousTokens]
-	throttle   *requestThrottle
-	requests   atomic.Uint64
-	limited    atomic.Uint64
-	login      atomic.Uint64
-	timeouts   atomic.Uint64
-	network    atomic.Uint64
-	unexpected atomic.Uint64
+	client         http.Client
+	userAgent      string
+	bootstrap      *cache.Cache[anonymousTokens]
+	throttle       *requestThrottle
+	requests       atomic.Uint64
+	limited        atomic.Uint64
+	graphqlLimited atomic.Uint64
+	login          atomic.Uint64
+	timeouts       atomic.Uint64
+	network        atomic.Uint64
+	unexpected     atomic.Uint64
 }
 
 type FetchStats struct {
 	UpstreamRequests           uint64 `json:"upstream_requests"`
 	UpstreamRateLimited        uint64 `json:"upstream_429"`
+	UpstreamGraphQLRateLimited uint64 `json:"upstream_graphql_rate_limited"`
 	UpstreamLoginRequired      uint64 `json:"upstream_login_required"`
 	UpstreamTimeout            uint64 `json:"upstream_timeout"`
 	UpstreamNetworkError       uint64 `json:"upstream_network_error"`
@@ -47,7 +49,7 @@ type FetchStats struct {
 func (h *HTTPProvider) Stats() FetchStats {
 	return FetchStats{
 		UpstreamRequests: h.requests.Load(), UpstreamRateLimited: h.limited.Load(),
-		UpstreamLoginRequired: h.login.Load(), UpstreamTimeout: h.timeouts.Load(),
+		UpstreamGraphQLRateLimited: h.graphqlLimited.Load(), UpstreamLoginRequired: h.login.Load(), UpstreamTimeout: h.timeouts.Load(),
 		UpstreamNetworkError: h.network.Load(), UpstreamUnexpectedResponse: h.unexpected.Load(),
 	}
 }
@@ -283,12 +285,11 @@ func (h *HTTPProvider) fetch(req *http.Request) ([]byte, http.Header, error) {
 		return nil, nil, h.requestFailure(req.Context(), err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusTooManyRequests {
-		h.throttle.resetBackoff()
-	}
+	graphql := req.URL.Path == "/api/graphql"
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusNotFound, http.StatusGone:
+		h.throttle.resetBackoff()
 		return nil, nil, ErrNotFound
 	case http.StatusTooManyRequests:
 		return nil, nil, h.throttle.pause(resp.Header.Get("Retry-After"))
@@ -296,13 +297,30 @@ func (h *HTTPProvider) fetch(req *http.Request) ([]byte, http.Header, error) {
 		if isRedirect(resp.StatusCode) && loginRedirect(req, resp) {
 			return nil, nil, h.upstreamFailure(ErrLoginRequired)
 		}
-		return nil, nil, h.upstreamFailure(ErrUnexpectedResponse)
+		if !graphql || (resp.StatusCode != http.StatusBadRequest && resp.StatusCode != http.StatusForbidden) {
+			h.throttle.resetBackoff()
+			return nil, nil, h.upstreamFailure(ErrUnexpectedResponse)
+		}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxPageBytes+1))
 	if err != nil {
 		return nil, nil, h.requestFailure(req.Context(), err)
 	}
 	if len(body) > maxPageBytes {
+		return nil, nil, h.upstreamFailure(ErrUnexpectedResponse)
+	}
+	if graphql {
+		switch graphQLRestriction(body) {
+		case ErrRateLimited:
+			h.graphqlLimited.Add(1)
+			return nil, nil, h.throttle.pause(resp.Header.Get("Retry-After"))
+		case ErrLoginRequired:
+			h.throttle.resetBackoff()
+			return nil, nil, h.upstreamFailure(ErrLoginRequired)
+		}
+	}
+	h.throttle.resetBackoff()
+	if resp.StatusCode != http.StatusOK {
 		return nil, nil, h.upstreamFailure(ErrUnexpectedResponse)
 	}
 	return body, resp.Header, nil
