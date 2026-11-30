@@ -455,3 +455,27 @@ func TestGraphQLRestrictionsUseMetadataCooldown(t *testing.T) {
 		}
 	}
 }
+
+func TestUpstreamRateLimitMetricsUseBoundedOperationNames(t *testing.T) {
+	p := NewHTTPProviderWithThrottle(&http.Client{Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
+		status, body := http.StatusTooManyRequests, ""
+		if req.URL.Path == "/api/graphql" {
+			status, body = http.StatusOK, `{"errors":[{"code":613}]}`
+		}
+		return &http.Response{StatusCode: status, Header: http.Header{"Retry-After": {"0"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}, "", ThrottleConfig{Interval: time.Nanosecond})
+	for _, path := range []string{"/sample/", "/api/graphql", "/p/AbCdEf/", "/stories/highlights/123/", "/"} {
+		req, err := http.NewRequest(http.MethodGet, origin+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := p.fetch(req); !errors.Is(err, ErrRateLimited) {
+			t.Fatalf("%s returned %v", path, err)
+		}
+	}
+	stats := p.Stats()
+	if stats.RateLimitEvents != (RateLimitEvents{Profile: 1, OlderPosts: 1, Post: 1, Highlight: 1, Bootstrap: 1}) ||
+		stats.UpstreamRateLimited != 4 || stats.UpstreamGraphQLRateLimited != 1 {
+		t.Fatalf("unexpected rate-limit stats: %+v", stats)
+	}
+}

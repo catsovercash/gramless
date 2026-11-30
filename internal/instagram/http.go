@@ -24,40 +24,43 @@ const (
 
 // HTTPProvider reads the data that Instagram embeds in its public web pages.
 type HTTPProvider struct {
-	client         http.Client
-	userAgent      string
-	bootstrap      *cache.Cache[anonymousTokens]
-	throttle       *requestThrottle
-	requests       atomic.Uint64
-	limited        atomic.Uint64
-	graphqlLimited atomic.Uint64
-	login          atomic.Uint64
-	timeouts       atomic.Uint64
-	network        atomic.Uint64
-	unexpected     atomic.Uint64
-	latency        telemetry.Latency
+	client          http.Client
+	userAgent       string
+	bootstrap       *cache.Cache[anonymousTokens]
+	throttle        *requestThrottle
+	requests        atomic.Uint64
+	limited         atomic.Uint64
+	graphqlLimited  atomic.Uint64
+	login           atomic.Uint64
+	timeouts        atomic.Uint64
+	network         atomic.Uint64
+	unexpected      atomic.Uint64
+	latency         telemetry.Latency
+	rateLimitEvents operationRateLimits
 }
 
 type FetchStats struct {
 	telemetry.ResponseTiming
-	QueueOccupancy             int        `json:"queue_occupancy"`
-	QueueCapacity              int        `json:"queue_capacity"`
-	CooldownActive             bool       `json:"cooldown_active"`
-	CooldownRemainingMS        int64      `json:"cooldown_remaining_ms"`
-	CooldownUntil              *time.Time `json:"cooldown_until,omitempty"`
-	UpstreamRequests           uint64     `json:"upstream_requests"`
-	UpstreamRateLimited        uint64     `json:"upstream_429"`
-	UpstreamGraphQLRateLimited uint64     `json:"upstream_graphql_rate_limited"`
-	UpstreamLoginRequired      uint64     `json:"upstream_login_required"`
-	UpstreamTimeout            uint64     `json:"upstream_timeout"`
-	UpstreamNetworkError       uint64     `json:"upstream_network_error"`
-	UpstreamUnexpectedResponse uint64     `json:"upstream_unexpected_response"`
+	RateLimitEvents            RateLimitEvents `json:"rate_limit_events_by_operation"`
+	QueueOccupancy             int             `json:"queue_occupancy"`
+	QueueCapacity              int             `json:"queue_capacity"`
+	CooldownActive             bool            `json:"cooldown_active"`
+	CooldownRemainingMS        int64           `json:"cooldown_remaining_ms"`
+	CooldownUntil              *time.Time      `json:"cooldown_until,omitempty"`
+	UpstreamRequests           uint64          `json:"upstream_requests"`
+	UpstreamRateLimited        uint64          `json:"upstream_429"`
+	UpstreamGraphQLRateLimited uint64          `json:"upstream_graphql_rate_limited"`
+	UpstreamLoginRequired      uint64          `json:"upstream_login_required"`
+	UpstreamTimeout            uint64          `json:"upstream_timeout"`
+	UpstreamNetworkError       uint64          `json:"upstream_network_error"`
+	UpstreamUnexpectedResponse uint64          `json:"upstream_unexpected_response"`
 }
 
 func (h *HTTPProvider) Stats() FetchStats {
 	stats := FetchStats{
-		ResponseTiming: h.latency.Snapshot(),
-		QueueOccupancy: len(h.throttle.pending), QueueCapacity: cap(h.throttle.pending),
+		ResponseTiming:  h.latency.Snapshot(),
+		RateLimitEvents: h.rateLimitEvents.snapshot(),
+		QueueOccupancy:  len(h.throttle.pending), QueueCapacity: cap(h.throttle.pending),
 		UpstreamRequests: h.requests.Load(), UpstreamRateLimited: h.limited.Load(),
 		UpstreamGraphQLRateLimited: h.graphqlLimited.Load(), UpstreamLoginRequired: h.login.Load(), UpstreamTimeout: h.timeouts.Load(),
 		UpstreamNetworkError: h.network.Load(), UpstreamUnexpectedResponse: h.unexpected.Load(),
@@ -312,6 +315,7 @@ func (h *HTTPProvider) fetch(req *http.Request) ([]byte, http.Header, error) {
 		h.throttle.resetBackoff()
 		return nil, nil, ErrNotFound
 	case http.StatusTooManyRequests:
+		h.rateLimitEvents.record(req.URL.Path)
 		return nil, nil, h.throttle.pause(resp.Header.Get("Retry-After"))
 	default:
 		if isRedirect(resp.StatusCode) && loginRedirect(req, resp) {
@@ -333,6 +337,7 @@ func (h *HTTPProvider) fetch(req *http.Request) ([]byte, http.Header, error) {
 		switch graphQLRestriction(body) {
 		case ErrRateLimited:
 			h.graphqlLimited.Add(1)
+			h.rateLimitEvents.record(req.URL.Path)
 			return nil, nil, h.throttle.pause(resp.Header.Get("Retry-After"))
 		case ErrLoginRequired:
 			h.throttle.resetBackoff()
