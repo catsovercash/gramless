@@ -166,7 +166,7 @@ func (e graphqlError) restriction() error {
 		switch strings.ToLower(strings.Trim(strings.TrimSpace(value), ".!")) {
 		case "login_required", "login required", "please log in to continue":
 			return ErrLoginRequired
-		case "4", "17", "32", "613", "429", "rate_limited", "rate_limit_exceeded", "throttled",
+		case "4", "17", "32", "613", "429", "1675004", "rate_limited", "rate_limit_exceeded", "throttled",
 			"rate limit exceeded", "too many requests", "please wait a few minutes before you try again":
 			return ErrRateLimited
 		}

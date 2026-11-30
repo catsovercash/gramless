@@ -439,6 +439,8 @@ func TestGraphQLRestrictionsUseMetadataCooldown(t *testing.T) {
 	}{
 		{`for (;;);{"errors":[{"extensions":{"code":"RATE_LIMIT_EXCEEDED"}}]}`, 200, ErrRateLimited},
 		{`{"errors":[{"code":613}]}`, 403, ErrRateLimited},
+		{`{"errors":[{"code":1675004}]}`, 200, ErrRateLimited},
+		{`{"error":"1675004"}`, 403, ErrRateLimited},
 		{`{"require_login":true}`, 403, ErrLoginRequired},
 		{`{"error":"login_required"}`, 200, ErrLoginRequired},
 		{`{"data":{"message":"too many requests"}}`, 200, nil},
