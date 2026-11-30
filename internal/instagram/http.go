@@ -310,6 +310,8 @@ func (h *HTTPProvider) fetch(req *http.Request) ([]byte, http.Header, error) {
 		return nil, nil, h.requestFailure(req.Context(), err)
 	}
 	defer resp.Body.Close()
+	loginRequired := false
+	defer func() { h.throttle.observeLogin(loginRequired) }()
 	graphql := req.URL.Path == "/api/graphql"
 	switch resp.StatusCode {
 	case http.StatusOK:
@@ -321,6 +323,7 @@ func (h *HTTPProvider) fetch(req *http.Request) ([]byte, http.Header, error) {
 		return nil, nil, h.throttle.pause(resp.Header.Get("Retry-After"))
 	default:
 		if isRedirect(resp.StatusCode) && loginRedirect(req, resp) {
+			loginRequired = true
 			return nil, nil, h.upstreamFailure(ErrLoginRequired)
 		}
 		if !graphql || (resp.StatusCode != http.StatusBadRequest && resp.StatusCode != http.StatusForbidden) {
@@ -343,6 +346,7 @@ func (h *HTTPProvider) fetch(req *http.Request) ([]byte, http.Header, error) {
 			return nil, nil, h.throttle.pause(resp.Header.Get("Retry-After"))
 		case ErrLoginRequired:
 			h.throttle.resetBackoff()
+			loginRequired = true
 			return nil, nil, h.upstreamFailure(ErrLoginRequired)
 		}
 	}

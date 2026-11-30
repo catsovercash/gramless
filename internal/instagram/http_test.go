@@ -484,3 +484,39 @@ func TestUpstreamRateLimitMetricsUseBoundedOperationNames(t *testing.T) {
 		t.Fatalf("unexpected rate-limit stats: %+v", stats)
 	}
 }
+
+func TestRepeatedLoginRestrictionsPauseMetadata(t *testing.T) {
+	now := time.Unix(1000, 0)
+	responses := []string{"redirect", "ok", "redirect", "graphql", "ok"}
+	calls := 0
+	p := NewHTTPProviderWithThrottle(&http.Client{Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
+		response := responses[calls]
+		calls++
+		resp := &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("{}"))}
+		switch response {
+		case "redirect":
+			resp.StatusCode = http.StatusFound
+			resp.Header = http.Header{"Location": {"/accounts/login/"}}
+		case "graphql":
+			resp.Body = io.NopCloser(strings.NewReader(`{"require_login":true}`))
+		}
+		return resp, nil
+	})}, "", ThrottleConfig{Interval: time.Nanosecond, BaseCooldown: 10 * time.Second})
+	p.throttle.now = func() time.Time { return now }
+	for i, want := range []error{ErrLoginRequired, nil, ErrLoginRequired, ErrLoginRequired, ErrRateLimited, nil} {
+		if i == 5 {
+			now = now.Add(10 * time.Second)
+		}
+		req, err := http.NewRequest(http.MethodPost, origin+"/api/graphql", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := p.fetch(req); !errors.Is(err, want) {
+			t.Fatalf("lookup %d returned %v, want %v", i, err, want)
+		}
+		now = now.Add(time.Second)
+	}
+	if calls != len(responses) {
+		t.Fatalf("sent %d upstream requests, want %d", calls, len(responses))
+	}
+}

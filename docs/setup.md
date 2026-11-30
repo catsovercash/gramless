@@ -38,6 +38,8 @@ visitors opening the same uncached profile, post, or older batch share one fetch
 
 on an instagram 429 or a recognized graphql rate-limit response, new metadata fetches pause for the upstream `Retry-After` duration or an exponential cooldown starting at one minute and capped at 15 minutes when there is no usable header. gramless can still serve pages whose cache entries are fresh. older batches also need their profile in the cache.
 
+two consecutive login-required responses also pause new metadata lookups for the configured base cooldown. further login-required responses extend protection at the next lookup after a pause. the triggering lookup still reports the sign-in requirement.
+
 avatars and grid thumbnails can share a cdn fetch and stay in memory for up to two minutes, subject to the upstream freshness headers. the cache holds up to 128 images of 256 kib each with a known content length. grid tiles use smaller source variants when supplied. video, range requests, and full-size post media stream through the proxy.
 
 the media proxy accepts encrypted references issued when gramless renders provider media. links expire after 20 minutes or when the instance restarts. reload the page to get fresh links. reverse proxy request logs should omit query strings.
@@ -75,7 +77,7 @@ keep gramless bound to loopback so public requests pass through the limits. if a
 
 open `http://localhost:8080/-/metrics` to see per-instance counters. compare them before and after a test. the metadata and media sections count incoming requests, upstream fetches, upstream 429s, and cache activity. media `bytes_served` counts response body bytes written for streams and cached previews. `active_streams` reports occupied upstream slots, and `stream_limit_rejections` counts new upstream fetches refused when all slots are busy. the metadata `response_429` counter also includes responses served during an active cooldown. the upstream metadata counters distinguish login redirects (`upstream_login_required`), timeouts (`upstream_timeout`), other transport errors (`upstream_network_error`), graphql rate limits (`upstream_graphql_rate_limited`), and unexpected status or content (`upstream_unexpected_response`).
 
-metadata `cooldown_active` reports an upstream rate-limit pause. `cooldown_remaining_ms` is its remaining time in milliseconds. `cooldown_until` is the UTC deadline and only appears during a pause.
+metadata `cooldown_active` reports a pause after an upstream rate limit or repeated login restrictions. `cooldown_remaining_ms` is its remaining time in milliseconds. `cooldown_until` is the UTC deadline and only appears during a pause.
 
 metadata `queue_occupancy` counts active and waiting metadata lookups, and `queue_capacity` is the configured slot limit.
 

@@ -48,6 +48,7 @@ type requestThrottle struct {
 	// Only the request holding active reads or changes nextStart.
 	nextStart        time.Time
 	backoff          time.Duration
+	loginRestricted  bool
 	resumeAt         atomic.Pointer[time.Time]
 	rejectedCooldown atomic.Uint64
 	rejectedQueue    atomic.Uint64
@@ -161,6 +162,15 @@ func (t *requestThrottle) pause(header string) error {
 	}
 	t.resumeAt.Store(&resumeAt)
 	return &RateLimitError{RetryAt: resumeAt}
+}
+
+// observeLogin runs under active. Two consecutive login responses start a pause.
+func (t *requestThrottle) observeLogin(required bool) {
+	if required && t.loginRestricted {
+		resumeAt := t.now().Add(t.config.BaseCooldown)
+		t.resumeAt.Store(&resumeAt)
+	}
+	t.loginRestricted = required
 }
 
 func (t *requestThrottle) resetBackoff() { t.backoff = 0 }
