@@ -40,7 +40,8 @@ type HTTPProvider struct {
 }
 
 type FetchStats struct {
-	BudgetUsed int `json:"budget_used"`
+	BudgetRemaining int `json:"budget_remaining"`
+	BudgetUsed      int `json:"budget_used"`
 	telemetry.ResponseTiming
 	ThrottleRejections         ThrottleRejections `json:"throttle_rejections"`
 	RateLimitEvents            RateLimitEvents    `json:"rate_limit_events_by_operation"`
@@ -70,6 +71,7 @@ func (h *HTTPProvider) Stats() FetchStats {
 	}
 	now := h.throttle.now()
 	stats.BudgetUsed, _ = h.throttle.budgetSnapshot(now)
+	stats.BudgetRemaining = h.throttle.config.Budget - stats.BudgetUsed
 	if limit := h.throttle.cooldown(now); limit != nil {
 		stats.CooldownActive = true
 		stats.CooldownRemainingMS = max(1, limit.RetryAt.Sub(now).Milliseconds())

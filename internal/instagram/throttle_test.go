@@ -195,6 +195,9 @@ func TestBudgetMetricsTrackRollingExpiry(t *testing.T) {
 		t.Fatalf("used = %d, want 2", got)
 	}
 	now = now.Add(30 * time.Second)
+	if p.Stats().BudgetRemaining != 1 {
+		t.Fatal("one request should be available after expiry")
+	}
 	if got := p.Stats().BudgetUsed; got != 1 {
 		t.Fatalf("used after expiry = %d, want 1", got)
 	}
