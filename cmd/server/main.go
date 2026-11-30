@@ -40,13 +40,14 @@ func durationEnv(name string, fallback, minimum time.Duration) time.Duration {
 }
 
 func metadataCachePolicy() web.CachePolicy {
-	profile, grid, post := 4*time.Minute, 5*time.Minute, 8*time.Minute
+	profile, latest, grid, post := 4*time.Minute, 4*time.Minute, 5*time.Minute, 8*time.Minute
 	if legacy := durationEnv("CACHE_TTL", 0, time.Nanosecond); legacy > 0 {
-		profile, grid, post = legacy, legacy, legacy
+		profile, latest, grid, post = legacy, legacy, legacy, legacy
 	}
 	return web.CachePolicy{
 		TrustedProxies: trustedProxies(),
 		ProfileTTL:     durationEnv("CACHE_PROFILE_TTL", profile, time.Nanosecond),
+		LatestTTL:      durationEnv("CACHE_LATEST_TTL", latest, time.Nanosecond),
 		GridTTL:        durationEnv("CACHE_GRID_TTL", grid, time.Nanosecond),
 		PostTTL:        durationEnv("CACHE_POST_TTL", post, time.Nanosecond),
 		StaleTTL:       durationEnv("CACHE_STALE_TTL", 2*time.Minute, 0),

@@ -7,11 +7,12 @@ the docker compose service publishes port 8080 on the host’s loopback interfac
 | variable | default | purpose |
 | --- | --- | --- |
 | `PORT` | `8080` | http port when running the go server directly |
-| `CACHE_PROFILE_TTL` | `4m` | fresh lifetime for profile metadata and its first grid |
+| `CACHE_PROFILE_TTL` | `4m` | fresh lifetime for profile metadata |
+| `CACHE_LATEST_TTL` | `4m` | fresh lifetime for the latest posts grid |
 | `CACHE_GRID_TTL` | `5m` | fresh lifetime for older grid pages |
 | `CACHE_POST_TTL` | `8m` | fresh lifetime for individual posts |
 | `CACHE_STALE_TTL` | `2m` | maximum time to serve a previously successful lookup after its fresh lifetime when a refresh fails temporarily. set to `0s` to disable. |
-| `CACHE_TTL` | unset | legacy fallback for any unset profile, grid, or post ttl |
+| `CACHE_TTL` | unset | legacy fallback for any unset profile, latest grid, older grid, or post ttl |
 | `INSTAGRAM_REQUEST_BUDGET` | `300` | maximum outbound metadata requests per rolling window, including redirects |
 | `INSTAGRAM_BUDGET_WINDOW` | `15m` | duration of the rolling metadata request window |
 | `INSTAGRAM_REQUEST_INTERVAL` | `1s` | minimum spacing between metadata lookups |

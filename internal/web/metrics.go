@@ -26,7 +26,7 @@ func (s *site) serveMetrics(w http.ResponseWriter, media http.Handler) {
 		Metadata: metadataMetrics{
 			Requests:     s.requests.Load(),
 			Response429:  s.limited.Load(),
-			ProfileCache: s.profiles.Stats(),
+			ProfileCache: s.profiles.stats(),
 			PostCache:    s.posts.Stats(),
 			OlderCache:   s.older.Stats(),
 		},

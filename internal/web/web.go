@@ -44,7 +44,7 @@ const missingTTL = 30 * time.Second
 type site struct {
 	page        *template.Template
 	provider    instagram.Provider
-	profiles    *cache.Cache[instagram.Profile]
+	profiles    profileCache
 	older       *cache.Cache[instagram.PostPage]
 	pageParents *cache.Cache[string]
 	posts       *cache.Cache[postView]
@@ -104,6 +104,7 @@ type reelView struct {
 
 type CachePolicy struct {
 	ProfileTTL     time.Duration
+	LatestTTL      time.Duration
 	GridTTL        time.Duration
 	PostTTL        time.Duration
 	StaleTTL       time.Duration
@@ -111,6 +112,9 @@ type CachePolicy struct {
 }
 
 func New(provider instagram.Provider, media *proxy.Handler, policy CachePolicy) http.Handler {
+	if policy.LatestTTL == 0 {
+		policy.LatestTTL = policy.ProfileTTL
+	}
 	s := &site{
 		page: template.Must(template.New("page").Funcs(template.FuncMap{
 			"styleURL":      func() string { return styleURL },
@@ -124,8 +128,12 @@ func New(provider instagram.Provider, media *proxy.Handler, policy CachePolicy) 
 			"formatTime":    formatTime,
 			"username":      instagram.ValidUsername,
 		}).Parse(pageHTML)),
-		provider:    provider,
-		profiles:    cache.New[instagram.Profile](policy.ProfileTTL, 512),
+		provider: provider,
+		profiles: profileCache{
+			info:    cache.New[instagram.Profile](policy.ProfileTTL, 512),
+			latest:  cache.New[latestGrid](policy.LatestTTL, 512),
+			refresh: cache.New[instagram.Profile](0, 0),
+		},
 		older:       cache.New[instagram.PostPage](policy.GridTTL, 512),
 		pageParents: cache.New[string](time.Hour, 2048),
 		posts:       cache.New[postView](policy.PostTTL, 512),
@@ -202,9 +210,7 @@ func (s *site) profile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	profile, err := getMetadata(r.Context(), s.profiles, username, s.cachePolicy.ProfileTTL, s.stalePolicy, func(ctx context.Context) (instagram.Profile, error) {
-		return s.provider.GetProfile(ctx, username)
-	})
+	profile, err := s.cachedProfile(r.Context(), username, after == "")
 	if err != nil {
 		s.writeError(w, err)
 		return

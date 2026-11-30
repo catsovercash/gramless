@@ -61,6 +61,42 @@ func (c *Cache[T]) Get(key string) (T, bool) {
 	return zero, false
 }
 
+// Peek reads a retained result, including stale values, without loading it.
+func (c *Cache[T]) Peek(key string) (T, error, bool, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.get(key)
+	return e.value, e.err, ok && c.now().Before(e.freshUntil), ok
+}
+
+// Store records a result with separate fresh and stale lifetimes.
+func (c *Cache[T]) Store(key string, value T, err error, ttl, stale time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if ttl <= 0 {
+		delete(c.entries, key)
+		return
+	}
+	c.set(key, value, err, ttl, stale)
+}
+
+// DelayRefresh temporarily reuses a retained value after a failed refresh.
+func (c *Cache[T]) DelayRefresh(key string, delay time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e, ok := c.get(key); ok && e.err == nil && !c.now().Before(e.freshUntil) {
+		e.freshUntil = minTime(c.now().Add(delay), e.expires)
+		c.entries[key] = e
+	}
+}
+
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}
+
 func (c *Cache[T]) get(key string) (entry[T], bool) {
 	if e, ok := c.entries[key]; ok {
 		if c.now().Before(e.expires) {
@@ -125,6 +161,19 @@ type StalePolicy struct {
 
 // GetOrLoadStale reuses a prior success only when Allow accepts the refresh error.
 func (c *Cache[T]) GetOrLoadStale(ctx context.Context, key string, policy StalePolicy, load func(context.Context) (T, time.Duration, error)) (T, error) {
+	return c.getOrLoad(ctx, key, policy, load, nil)
+}
+
+// LoadAndPublish coalesces a load and publishes its result only if it still owns the key.
+// Publish must not call back into this cache.
+func (c *Cache[T]) LoadAndPublish(ctx context.Context, key string, load func(context.Context) (T, error), publish func(T, error)) (T, error) {
+	return c.getOrLoad(ctx, key, StalePolicy{}, func(ctx context.Context) (T, time.Duration, error) {
+		value, err := load(ctx)
+		return value, 0, err
+	}, publish)
+}
+
+func (c *Cache[T]) getOrLoad(ctx context.Context, key string, policy StalePolicy, load func(context.Context) (T, time.Duration, error), publish func(T, error)) (T, error) {
 	c.mu.Lock()
 	if e, ok := c.get(key); ok && c.now().Before(e.freshUntil) {
 		c.stats.Hits++
@@ -144,7 +193,7 @@ func (c *Cache[T]) GetOrLoadStale(ctx context.Context, key string, policy StaleP
 		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), loadTimeout)
 		call = &pendingLoad[T]{done: make(chan struct{}), cancel: cancel, err: errIncompleteLoad}
 		c.pending[key] = call
-		go c.load(loadCtx, key, call, policy, load)
+		go c.load(loadCtx, key, call, policy, load, publish)
 	}
 	call.waiters++
 	c.mu.Unlock()
@@ -165,7 +214,7 @@ func (c *Cache[T]) GetOrLoadStale(ctx context.Context, key string, policy StaleP
 	}
 }
 
-func (c *Cache[T]) load(ctx context.Context, key string, call *pendingLoad[T], policy StalePolicy, load func(context.Context) (T, time.Duration, error)) {
+func (c *Cache[T]) load(ctx context.Context, key string, call *pendingLoad[T], policy StalePolicy, load func(context.Context) (T, time.Duration, error), publish func(T, error)) {
 	var ttl time.Duration
 	defer call.cancel()
 	defer func() {
@@ -181,16 +230,15 @@ func (c *Cache[T]) load(ctx context.Context, key string, call *pendingLoad[T], p
 		allowStale := call.err != nil && policy.Window > 0 && policy.Allow != nil && policy.Allow(call.err)
 		c.mu.Lock()
 		if c.pending[key] == call {
+			if publish != nil && ctx.Err() == nil && call.err != errIncompleteLoad {
+				publish(call.value, call.err)
+			}
 			stale, exists := c.get(key)
 			switch {
 			case call.err == nil:
 				c.set(key, call.value, nil, ttl, max(policy.Window, 0))
 			case allowStale && exists && stale.err == nil:
-				retryAt := c.now().Add(policy.RetryDelay)
-				if retryAt.After(stale.expires) {
-					retryAt = stale.expires
-				}
-				stale.freshUntil = retryAt
+				stale.freshUntil = minTime(c.now().Add(policy.RetryDelay), stale.expires)
 				c.entries[key] = stale
 				call.value, call.err = stale.value, nil
 			default:

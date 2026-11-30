@@ -202,7 +202,7 @@ func (p *pagingFixture) GetProfile(ctx context.Context, username string) (instag
 
 func (p *pagingFixture) GetProfilePosts(_ context.Context, profile instagram.Profile, after string) (instagram.PostPage, error) {
 	p.pageCalls++
-	if profile.Username != "sample" || len(profile.Posts) != 1 {
+	if profile.Username != "sample" || profile.NextCursor != "next+/=" {
 		return instagram.PostPage{}, instagram.ErrNotFound
 	}
 	switch after {
@@ -793,5 +793,39 @@ func TestProfileBioLinksUseACompactDisclosure(t *testing.T) {
 		if !strings.Contains(disclosure, `href="`+url+`" rel="ugc noreferrer"`) {
 			t.Errorf("missing bio link %s inside the disclosure", url)
 		}
+	}
+}
+
+func TestLatestGridRefreshesIndependentlyOfProfileInformation(t *testing.T) {
+	p := &pagingFixture{}
+	policy := testCachePolicy
+	policy.LatestTTL = time.Nanosecond
+	h := New(p, proxy.New(), policy)
+	first := testRequest(h, "/sample")
+	older := olderPostsLink(t, first)
+	if w := testRequest(h, older); w.Code != http.StatusOK || p.profileCalls != 1 || p.pageCalls != 1 {
+		t.Fatalf("older grid should reuse profile information: status %d, profile calls %d, page calls %d", w.Code, p.profileCalls, p.pageCalls)
+	}
+	if w := testRequest(h, "/sample"); w.Code != http.StatusOK || p.profileCalls != 2 || p.pageCalls != 1 {
+		t.Fatalf("latest grid should refresh independently: status %d, profile calls %d, page calls %d", w.Code, p.profileCalls, p.pageCalls)
+	}
+}
+
+func TestLatestGridRefreshHonorsAccessRestrictionsWhileProfileIsFresh(t *testing.T) {
+	p := &fixtureProvider{}
+	policy := testCachePolicy
+	policy.LatestTTL = time.Nanosecond
+	policy.StaleTTL = time.Minute
+	h := New(p, proxy.New(), policy)
+	if w := testRequest(h, "/sample"); w.Code != http.StatusOK {
+		t.Fatalf("warming cache returned %d", w.Code)
+	}
+	p.err = instagram.ErrPrivate
+	if w := testRequest(h, "/sample"); w.Code != http.StatusForbidden {
+		t.Fatalf("grid refresh with private response returned %d", w.Code)
+	}
+	p.err = instagram.ErrUpstreamTimeout
+	if w := testRequest(h, "/sample"); w.Code != http.StatusGatewayTimeout {
+		t.Fatalf("profile reappeared after access was revoked, status %d", w.Code)
 	}
 }
