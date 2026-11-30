@@ -283,6 +283,9 @@ func (h *HTTPProvider) fetch(req *http.Request) ([]byte, http.Header, error) {
 		return nil, nil, h.requestFailure(req.Context(), err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusTooManyRequests {
+		h.throttle.resetBackoff()
+	}
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusNotFound, http.StatusGone:

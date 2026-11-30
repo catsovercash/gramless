@@ -25,7 +25,7 @@ instagram sees the instance’s outbound ip. if you host gramless on your home c
 
 visitors opening the same uncached profile, post, or older batch share one fetch. the http provider runs one metadata fetch at a time per instance and spaces starts by at least one second. it keeps up to eight fetches in progress or waiting and returns 503 when that queue is full.
 
-on an instagram 429, new metadata fetches pause for the upstream `Retry-After` duration or one minute when there is no usable header. gramless can still serve pages whose cache entries are fresh. older batches also need their profile in the cache.
+on an instagram 429, new metadata fetches pause for the upstream `Retry-After` duration or an exponential cooldown starting at one minute and capped at 15 minutes when there is no usable header. gramless can still serve pages whose cache entries are fresh. older batches also need their profile in the cache.
 
 avatars and grid thumbnails can share a cdn fetch and stay in memory for up to two minutes, subject to the upstream freshness headers. the cache holds up to 128 images of 256 kib each with a known content length. grid tiles use smaller source variants when supplied. video, range requests, and full-size post media stream through the proxy.
 
