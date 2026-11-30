@@ -1084,3 +1084,14 @@ func TestMediaRecoveryLink(t *testing.T) {
 		}
 	}
 }
+
+func TestHomepageOffersVisibleSearchSubmit(t *testing.T) {
+	h := New(&fixtureProvider{}, proxy.New(), testCachePolicy)
+	for _, path := range []string{"/", "/?q=https%3A%2F%2Fexample.test"} {
+		body := testRequest(h, path).Body.String()
+		if !strings.Contains(body, `<form action="/" method="get" role="search">`) ||
+			!strings.Contains(body, `<button type="submit">search</button>`) {
+			t.Errorf("%s does not offer a visible submit button in the same search form", path)
+		}
+	}
+}

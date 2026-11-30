@@ -18,7 +18,10 @@
   <section class="lookup" aria-labelledby="home-title">
     <h1 id="home-title"><img class="home-logo" src="{{iconURL}}" width="128" height="128" alt="gramless"></h1>
     <form action="/" method="get" role="search">
-      <input type="search" id="query" name="q" value="{{.Query}}" placeholder="username or instagram link" aria-label="instagram username, post path, or link" {{if .Message}}aria-describedby="search-error" aria-invalid="true" {{end}}required maxlength="2048" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="search">
+      <div class="search-fields">
+        <input type="search" id="query" name="q" value="{{.Query}}" placeholder="username or instagram link" aria-label="instagram username, post path, or link" {{if .Message}}aria-describedby="search-error" aria-invalid="true" {{end}}required maxlength="2048" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="search">
+        <button type="submit">search</button>
+      </div>
       {{if .Message}}<p class="search-error" id="search-error" role="alert">{{.Message}}</p>{{end}}
     </form>
     <p class="repo-link"><a href="https://github.com/catsovercash/gramless">github</a></p>
