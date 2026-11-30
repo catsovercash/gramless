@@ -3,9 +3,11 @@ package main
 import (
 	"log"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"gramless/internal/instagram"
@@ -43,11 +45,28 @@ func metadataCachePolicy() web.CachePolicy {
 		profile, grid, post = legacy, legacy, legacy
 	}
 	return web.CachePolicy{
-		ProfileTTL: durationEnv("CACHE_PROFILE_TTL", profile, time.Nanosecond),
-		GridTTL:    durationEnv("CACHE_GRID_TTL", grid, time.Nanosecond),
-		PostTTL:    durationEnv("CACHE_POST_TTL", post, time.Nanosecond),
-		StaleTTL:   durationEnv("CACHE_STALE_TTL", 2*time.Minute, 0),
+		TrustedProxies: trustedProxies(),
+		ProfileTTL:     durationEnv("CACHE_PROFILE_TTL", profile, time.Nanosecond),
+		GridTTL:        durationEnv("CACHE_GRID_TTL", grid, time.Nanosecond),
+		PostTTL:        durationEnv("CACHE_POST_TTL", post, time.Nanosecond),
+		StaleTTL:       durationEnv("CACHE_STALE_TTL", 2*time.Minute, 0),
 	}
+}
+
+func trustedProxies() []netip.Prefix {
+	value := strings.TrimSpace(os.Getenv("TRUSTED_PROXY_CIDRS"))
+	if value == "" {
+		return nil
+	}
+	var prefixes []netip.Prefix
+	for _, part := range strings.Split(value, ",") {
+		prefix, err := netip.ParsePrefix(strings.TrimSpace(part))
+		if err != nil || prefix.Bits() == 0 || prefix.Addr().Is4In6() {
+			log.Fatal("TRUSTED_PROXY_CIDRS must contain specific IPv4 or IPv6 CIDRs")
+		}
+		prefixes = append(prefixes, prefix.Masked())
+	}
+	return prefixes
 }
 
 func main() {

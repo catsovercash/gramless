@@ -23,6 +23,8 @@ instagram sees the instance’s outbound ip. if you host gramless on your home c
 
 ## concurrent visitors
 
+each client ip can make 30 profile, post, and highlight requests per minute, with at most two in flight. configure `TRUSTED_PROXY_CIDRS` as a comma-separated list of the actual reverse-proxy addresses or CIDRs if the service is behind a proxy. direct connections ignore forwarded IP headers unless their peer is trusted. with docker, use the proxy peer address as seen by gramless, which may be the docker bridge gateway. configure the public-facing proxy to supply the actual client address and leave the app port private.
+
 visitors opening the same uncached profile, post, or older batch share one fetch. the http provider runs one metadata fetch at a time per instance and spaces starts by at least one second. it keeps up to eight fetches in progress or waiting and returns 503 when that queue is full.
 
 on an instagram 429, new metadata fetches pause for the upstream `Retry-After` duration or an exponential cooldown starting at one minute and capped at 15 minutes when there is no usable header. gramless can still serve pages whose cache entries are fresh. older batches also need their profile in the cache.

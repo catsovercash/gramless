@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -53,6 +54,7 @@ type site struct {
 	stalePolicy cache.StalePolicy
 	requests    atomic.Uint64
 	limited     atomic.Uint64
+	clients     clientLimiter
 }
 
 type pageData struct {
@@ -101,10 +103,11 @@ type reelView struct {
 }
 
 type CachePolicy struct {
-	ProfileTTL time.Duration
-	GridTTL    time.Duration
-	PostTTL    time.Duration
-	StaleTTL   time.Duration
+	ProfileTTL     time.Duration
+	GridTTL        time.Duration
+	PostTTL        time.Duration
+	StaleTTL       time.Duration
+	TrustedProxies []netip.Prefix
 }
 
 func New(provider instagram.Provider, media *proxy.Handler, policy CachePolicy) http.Handler {
@@ -129,15 +132,16 @@ func New(provider instagram.Provider, media *proxy.Handler, policy CachePolicy) 
 		highlights:  cache.New[reelView](policy.PostTTL, 128),
 		cursorKey:   newCursorKey(),
 		cachePolicy: policy,
+		clients:     clientLimiter{clients: make(map[netip.Addr]*clientState), trusted: policy.TrustedProxies},
 		stalePolicy: cache.StalePolicy{
 			Window: policy.StaleTTL, RetryDelay: 5 * time.Second, Allow: isTransientMetadataError,
 		},
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", s.home)
-	mux.HandleFunc("GET /{username}", s.profile)
-	mux.HandleFunc("GET /p/{shortcode}", s.post)
-	mux.HandleFunc("GET /stories/highlights/{id}", s.highlight)
+	mux.HandleFunc("GET /{username}", s.limitClient(s.profile))
+	mux.HandleFunc("GET /p/{shortcode}", s.limitClient(s.post))
+	mux.HandleFunc("GET /stories/highlights/{id}", s.limitClient(s.highlight))
 	mux.Handle("GET /proxy", media)
 	mux.HandleFunc("GET /-/metrics", func(w http.ResponseWriter, r *http.Request) {
 		s.serveMetrics(w, media)
