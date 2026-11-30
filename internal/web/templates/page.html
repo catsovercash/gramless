@@ -132,9 +132,9 @@
 
 {{define "viewer-back"}}
 {{if .}}
-<a class="profile-back" href="{{.}}" aria-label="back to profile">&lt;</a>
+<a class="profile-back" href="{{.}}" aria-label="back to profile"><span aria-hidden="true">‹</span></a>
 {{else}}
-<a class="profile-back" href="/" aria-label="back to search">&lt;</a>
+<a class="profile-back" href="/" aria-label="back to search"><span aria-hidden="true">‹</span></a>
 {{end}}
 {{end}}
 

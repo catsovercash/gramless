@@ -125,7 +125,7 @@ main.shell { padding-block: clamp(1.5rem, 5vw, 3rem); }
   min-width: 2.75rem;
   min-height: 2.75rem;
   margin-bottom: 1rem;
-  font-size: 1.25rem;
+  font: 1.75rem/1 var(--ui-font);
   text-decoration: none;
 }
 .media-viewer > .profile-back {

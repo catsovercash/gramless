@@ -655,7 +655,7 @@ func TestViewerBackLinkRejectsUntrustedProfileAndCursor(t *testing.T) {
 	} {
 		w := testRequest(h, "/p/AbCdEf12345"+tc.query)
 		if w.Code != http.StatusOK ||
-			!strings.Contains(w.Body.String(), `class="profile-back" href="`+tc.want+`" aria-label="back to profile">&lt;</a>`) {
+			!strings.Contains(w.Body.String(), `class="profile-back" href="`+tc.want+`" aria-label="back to profile"><span aria-hidden="true">‹</span></a>`) {
 			t.Errorf("post with query %q returned %d and lacked safe back link %q", tc.query, w.Code, tc.want)
 		}
 	}
