@@ -130,3 +130,30 @@ func TestQueueMetricsTrackActiveAndWaitingRequests(t *testing.T) {
 		t.Fatalf("canceled request left a queue slot occupied: %+v", stats)
 	}
 }
+
+func TestExhaustedBudgetRejectsBeforeQueueAdmission(t *testing.T) {
+	gate := newRequestThrottle(ThrottleConfig{Budget: 1, Window: time.Minute, QueueCapacity: 1, Interval: time.Nanosecond})
+	now := time.Unix(1000, 0)
+	gate.now = func() time.Time { return now }
+	release, err := gate.acquire(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gate.charge(now); err != nil {
+		t.Fatal(err)
+	}
+	var limit *RateLimitError
+	if _, err := gate.acquire(context.Background()); !errors.As(err, &limit) || !limit.RetryAt.Equal(now.Add(time.Minute)) {
+		t.Fatalf("rejection = %v, want budget deadline", err)
+	}
+	if stats := gate.rejectionStats(); stats.Budget != 1 || stats.QueueFull != 0 || len(gate.pending) != 1 {
+		t.Fatalf("unexpected admission state: %+v, pending=%d", stats, len(gate.pending))
+	}
+	release()
+	now = now.Add(time.Minute)
+	release, err = gate.acquire(context.Background())
+	if err != nil {
+		t.Fatalf("budget should have recovered: %v", err)
+	}
+	release()
+}

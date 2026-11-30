@@ -50,6 +50,7 @@ type requestThrottle struct {
 	backoff          time.Duration
 	loginRestricted  bool
 	resumeAt         atomic.Pointer[time.Time]
+	budgetUntil      atomic.Pointer[time.Time]
 	rejectedCooldown atomic.Uint64
 	rejectedQueue    atomic.Uint64
 	rejectedBudget   atomic.Uint64
@@ -85,23 +86,40 @@ func newRequestThrottle(limits ThrottleConfig) *requestThrottle {
 }
 
 func (t *requestThrottle) charge(now time.Time) error {
+	if err := t.checkBudget(now); err != nil {
+		return err
+	}
 	if len(t.starts) < t.config.Budget {
 		t.starts = append(t.starts, now)
-		return nil
+	} else {
+		t.starts[t.oldest] = now
+		t.oldest = (t.oldest + 1) % len(t.starts)
 	}
-	retryAt := t.starts[t.oldest].Add(t.config.Window)
-	if now.Before(retryAt) {
-		t.rejectedBudget.Add(1)
-		return &RateLimitError{RetryAt: retryAt}
+	if len(t.starts) == t.config.Budget {
+		retryAt := t.starts[t.oldest].Add(t.config.Window)
+		t.budgetUntil.Store(&retryAt)
 	}
-	t.starts[t.oldest] = now
-	t.oldest = (t.oldest + 1) % len(t.starts)
 	return nil
 }
 
-func (t *requestThrottle) acquire(ctx context.Context) (func(), error) {
-	if err := t.cooldown(t.now()); err != nil {
+func (t *requestThrottle) checkBudget(now time.Time) error {
+	if deadline := t.budgetUntil.Load(); deadline != nil && now.Before(*deadline) {
+		t.rejectedBudget.Add(1)
+		return &RateLimitError{RetryAt: *deadline}
+	}
+	return nil
+}
+
+func (t *requestThrottle) checkAdmission(now time.Time) error {
+	if err := t.cooldown(now); err != nil {
 		t.rejectedCooldown.Add(1)
+		return err
+	}
+	return t.checkBudget(now)
+}
+
+func (t *requestThrottle) acquire(ctx context.Context) (func(), error) {
+	if err := t.checkAdmission(t.now()); err != nil {
 		return nil, err
 	}
 	select {
@@ -123,8 +141,7 @@ func (t *requestThrottle) acquire(ctx context.Context) (func(), error) {
 	}
 
 	now := t.now()
-	if err := t.cooldown(now); err != nil {
-		t.rejectedCooldown.Add(1)
+	if err := t.checkAdmission(now); err != nil {
 		release()
 		return nil, err
 	}
