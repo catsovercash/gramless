@@ -10,7 +10,7 @@ a privacy-focused viewer for public instagram profiles and posts. no account, tr
 | --------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | <img src="docs/images/profile.png" width="360" alt="Gramless profile with highlight paging arrows and video and carousel icons on post thumbnails"> | <img src="docs/images/post.png" width="360" alt="Gramless carousel with a back arrow, slide counter, and download icon"> |
 
-enter a username or `@username` for a profile. for a post, enter `p/shortcode` or paste its full instagram link. browse public highlights with the arrow controls when instagram supplies them. use the download icon to save individual photos or videos from posts and highlights. active stories are unavailable in gramless.
+enter a username or `@username` for a profile. for a post, enter `p/shortcode` or paste its full instagram link. paste an instagram highlight link to open it directly, or browse available highlights from a profile. use the download icon to save individual photos or videos from posts and highlights. active stories are unavailable in gramless.
 
 ## run locally
 

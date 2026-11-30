@@ -1034,3 +1034,26 @@ func TestReopeningPostRevalidatesUnavailableMediaOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestHighlightSearch(t *testing.T) {
+	h := New(&highlightsFixture{}, proxy.New(), testCachePolicy)
+	for _, query := range []string{
+		"https://www.instagram.com/stories/highlights/100123/?igsh=tracker",
+		"instagram.com/stories/highlights/100123/",
+		"/stories/highlights/100123",
+	} {
+		w := testRequest(h, "/?q="+url.QueryEscape(query))
+		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/stories/highlights/100123" {
+			t.Errorf("%q returned %d %q", query, w.Code, w.Header().Get("Location"))
+		}
+	}
+	for _, query := range []string{
+		"https://example.test/stories/highlights/100123/",
+		"https://www.instagram.com/stories/sample/100123/",
+		"/stories/highlights/bad-id", "//instagram.com/stories/highlights/100123",
+	} {
+		if w := testRequest(h, "/?q="+url.QueryEscape(query)); w.Code != http.StatusBadRequest {
+			t.Errorf("%q returned %d, want 400", query, w.Code)
+		}
+	}
+}

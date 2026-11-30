@@ -207,7 +207,7 @@ func (s *site) home(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.render(w, http.StatusBadRequest, pageData{
-			Home: true, Query: query, Message: "enter an instagram username, a post path like p/SHORTCODE, or an instagram link.",
+			Home: true, Query: query, Message: "enter an instagram username, a post path like p/SHORTCODE, or a link to a profile, post, reel, or highlight.",
 		})
 		return
 	}
