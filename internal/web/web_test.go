@@ -188,6 +188,40 @@ func TestTwoVisitorsShareColdProfileFetch(t *testing.T) {
 	}
 }
 
+func TestProfileInfoAndLatestGridShareRefresh(t *testing.T) {
+	p := &blockingProfileProvider{started: make(chan struct{}), release: make(chan struct{})}
+	s := &site{provider: p, cachePolicy: CachePolicy{ProfileTTL: time.Minute, LatestTTL: time.Minute}, profiles: profileCache{
+		info:    cache.New[instagram.Profile](time.Minute, 2),
+		latest:  cache.New[latestGrid](time.Minute, 2),
+		refresh: cache.New[instagram.Profile](0, 0),
+	}}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	done := make(chan error, 2)
+	go func() { _, err := s.cachedProfile(ctx, "sample", false); done <- err }()
+	select {
+	case <-p.started:
+	case <-ctx.Done():
+		t.Fatal("profile fetch did not start")
+	}
+	grid := &observedContext{Context: ctx, waiting: make(chan struct{})}
+	go func() { _, err := s.cachedProfile(grid, "sample", true); done <- err }()
+	select {
+	case <-grid.waiting:
+	case <-ctx.Done():
+		t.Fatal("grid lookup did not join")
+	}
+	close(p.release)
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if p.calls.Load() != 1 || !s.profiles.latest.Peek("sample").Fresh {
+		t.Fatal("profile and grid did not share one populated refresh")
+	}
+}
+
 type pagingFixture struct {
 	fixtureProvider
 	pageCalls int

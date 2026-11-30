@@ -29,27 +29,42 @@ type profileCache struct {
 	staleHits atomic.Uint64
 }
 
-func (s *site) cachedProfile(ctx context.Context, username string, needLatest bool) (instagram.Profile, error) {
-	c := &s.profiles
+func (c *profileCache) fresh(username string, needLatest bool) (instagram.Profile, error, bool) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	info := c.info.Peek(username)
 	grid := c.latest.Peek(username)
-	if info.Fresh && (info.Err != nil || !needLatest || grid.Fresh) {
-		c.infoHits.Add(1)
-		c.mu.Unlock()
-		if info.Err == nil && (info.Stale || (needLatest && grid.Stale)) {
-			c.staleHits.Add(1)
-		}
-		if grid.Present {
-			info.Value = withGrid(info.Value, grid.Value)
-		}
-		return info.Value, info.Err
+	if !info.Fresh || (info.Err == nil && needLatest && !grid.Fresh) {
+		return instagram.Profile{}, nil, false
 	}
-	c.mu.Unlock()
+	c.infoHits.Add(1)
+	if info.Err == nil && (info.Stale || (needLatest && grid.Stale)) {
+		c.staleHits.Add(1)
+	}
+	if grid.Present {
+		info.Value = withGrid(info.Value, grid.Value)
+	}
+	return info.Value, info.Err, true
+}
 
+func (s *site) cachedProfile(ctx context.Context, username string, needLatest bool) (instagram.Profile, error) {
+	c := &s.profiles
+	if profile, err, ok := c.fresh(username, needLatest); ok {
+		return profile, err
+	}
+
+	var reused bool
 	profile, err := c.refresh.LoadAndPublish(ctx, username, func(ctx context.Context) (instagram.Profile, error) {
+		// A previous refresh can finish between the first cache check and admission.
+		if profile, err, ok := c.fresh(username, true); ok {
+			reused = true
+			return profile, err
+		}
 		return s.provider.GetProfile(ctx, username)
 	}, func(profile instagram.Profile, err error) {
+		if reused {
+			return
+		}
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		switch {
@@ -94,7 +109,7 @@ func (s *site) cachedProfile(ctx context.Context, username string, needLatest bo
 		}
 		profile, staleInfo = info.Value, info.Stale
 	}
-	grid = c.latest.Peek(username)
+	grid := c.latest.Peek(username)
 	if staleInfo || (needLatest && grid.Stale) {
 		c.staleHits.Add(1)
 	}
