@@ -42,6 +42,7 @@ var (
 const missingTTL = 30 * time.Second
 
 type site struct {
+	accountVerdicts       *cache.Cache[error]
 	incoming              atomic.Uint64
 	metadataIncoming      atomic.Uint64
 	startedAt             time.Time
@@ -122,7 +123,8 @@ func New(provider instagram.Provider, media *proxy.Handler, policy CachePolicy) 
 		policy.LatestTTL = policy.ProfileTTL
 	}
 	s := &site{
-		startedAt: time.Now(),
+		accountVerdicts: cache.New[error](time.Minute, 4096),
+		startedAt:       time.Now(),
 		page: template.Must(template.New("page").Funcs(template.FuncMap{
 			"styleURL":      func() string { return styleURL },
 			"iconURL":       func() string { return iconURL },
@@ -244,7 +246,7 @@ func (s *site) profile(w http.ResponseWriter, r *http.Request) {
 			status, data.ErrorTitle, data.Message = s.errorDetails(w, instagram.ErrNotFound)
 		} else {
 			key := username + ":" + after
-			batch, err := getMetadata(r.Context(), s.older, key, s.cachePolicy.GridTTL, s.stalePolicy, func(ctx context.Context) (instagram.PostPage, error) {
+			batch, err := getMetadata(r.Context(), s.older, key, s.cachePolicy.GridTTL, s.stalePolicy, nil, func(ctx context.Context) (instagram.PostPage, error) {
 				return pager.GetProfilePosts(ctx, profile, after)
 			})
 			if err != nil {
@@ -268,7 +270,7 @@ func (s *site) post(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, instagram.ErrNotFound)
 		return
 	}
-	view, err := getMetadata(r.Context(), s.posts, shortcode, s.cachePolicy.PostTTL, s.stalePolicy, func(ctx context.Context) (postView, error) {
+	view, err := getMetadata(r.Context(), s.posts, shortcode, s.cachePolicy.PostTTL, s.stalePolicy, func(view postView) error { return s.accountVerdict(view.post.Author) }, func(ctx context.Context) (postView, error) {
 		view, err := s.loadPost(ctx, shortcode)
 		if unavailableContent(err) {
 			s.profiles.latest.Invalidate(func(_ string, grid latestGrid) bool {
@@ -280,6 +282,9 @@ func (s *site) post(w http.ResponseWriter, r *http.Request) {
 		}
 		return view, err
 	})
+	if err == nil {
+		err = s.accountVerdict(view.post.Author)
+	}
 	if err != nil {
 		s.writeErrorWithBack(w, err, s.viewerBackURL(r, "", "post-"+shortcode))
 		return
@@ -332,7 +337,7 @@ func (s *site) highlight(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, instagram.ErrNotFound)
 		return
 	}
-	view, err := getMetadata(r.Context(), s.highlights, id, s.cachePolicy.PostTTL, s.stalePolicy, func(ctx context.Context) (reelView, error) {
+	view, err := getMetadata(r.Context(), s.highlights, id, s.cachePolicy.PostTTL, s.stalePolicy, func(view reelView) error { return s.accountVerdict(view.Owner) }, func(ctx context.Context) (reelView, error) {
 		reel, err := provider.GetHighlight(ctx, id)
 		if unavailableContent(err) {
 			s.profiles.info.Invalidate(func(_ string, profile instagram.Profile) bool {
@@ -349,6 +354,9 @@ func (s *site) highlight(w http.ResponseWriter, r *http.Request) {
 		}
 		return newHighlightView(reel, id)
 	})
+	if err == nil {
+		err = s.accountVerdict(view.Owner)
+	}
 	if err != nil {
 		s.writeErrorWithBack(w, err, s.viewerBackURL(r, "", "highlight-"+id))
 		return
@@ -382,8 +390,8 @@ func isTransientMetadataError(err error) bool {
 		errors.Is(err, instagram.ErrBusy) || errors.Is(err, context.DeadlineExceeded)
 }
 
-func getMetadata[T any](ctx context.Context, store *cache.Cache[T], key string, ttl time.Duration, stale cache.StalePolicy, load func(context.Context) (T, error)) (T, error) {
-	return store.GetOrLoadStale(ctx, key, stale, func(ctx context.Context) (T, time.Duration, error) {
+func getMetadata[T any](ctx context.Context, store *cache.Cache[T], key string, ttl time.Duration, stale cache.StalePolicy, check func(T) error, load func(context.Context) (T, error)) (T, error) {
+	return store.GetOrLoadChecked(ctx, key, stale, func(ctx context.Context) (T, time.Duration, error) {
 		value, err := load(ctx)
 		switch {
 		case err == nil:
@@ -393,7 +401,7 @@ func getMetadata[T any](ctx context.Context, store *cache.Cache[T], key string, 
 		default:
 			return value, 0, err
 		}
-	})
+	}, check)
 }
 
 func (s *site) writeError(w http.ResponseWriter, err error) {

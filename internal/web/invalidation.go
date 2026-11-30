@@ -9,6 +9,9 @@ import (
 )
 
 func (s *site) invalidateAccount(username string, grid latestGrid, profile instagram.Profile, err error) {
+	if s.accountVerdicts != nil {
+		s.accountVerdicts.Set(strings.ToLower(username), err)
+	}
 	if s.older != nil {
 		s.older.Invalidate(func(key string, _ instagram.PostPage) bool {
 			return strings.HasPrefix(key, username+":")
@@ -26,6 +29,11 @@ func (s *site) invalidateAccount(username string, grid latestGrid, profile insta
 			})
 		}, err)
 	}
+}
+
+func (s *site) accountVerdict(username string) error {
+	verdict, _ := s.accountVerdicts.Get(strings.ToLower(username))
+	return verdict
 }
 
 func hasPost(posts []instagram.PostPreview, shortcode string) bool {

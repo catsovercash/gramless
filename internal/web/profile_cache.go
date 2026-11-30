@@ -69,6 +69,9 @@ func (s *site) cachedProfile(ctx context.Context, username string, needLatest bo
 		defer c.mu.Unlock()
 		switch {
 		case err == nil:
+			if s.accountVerdicts != nil {
+				s.accountVerdicts.Store(username, nil, nil, 0, 0)
+			}
 			grid := profileGrid(profile)
 			profile.Posts = nil
 			profile.PostsUnavailable = false

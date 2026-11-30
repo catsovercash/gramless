@@ -201,7 +201,12 @@ type StalePolicy struct {
 
 // GetOrLoadStale reuses a prior success only when Allow accepts the refresh error.
 func (c *Cache[T]) GetOrLoadStale(ctx context.Context, key string, policy StalePolicy, load func(context.Context) (T, time.Duration, error)) (T, error) {
-	return c.getOrLoad(ctx, key, policy, load, nil)
+	return c.GetOrLoadChecked(ctx, key, policy, load, nil)
+}
+
+// GetOrLoadChecked checks newly loaded successes under the cache lock before publication.
+func (c *Cache[T]) GetOrLoadChecked(ctx context.Context, key string, policy StalePolicy, load func(context.Context) (T, time.Duration, error), check func(T) error) (T, error) {
+	return c.getOrLoad(ctx, key, policy, load, nil, check)
 }
 
 // LoadAndPublish coalesces a load and publishes its result only if it still owns the key.
@@ -210,10 +215,10 @@ func (c *Cache[T]) LoadAndPublish(ctx context.Context, key string, load func(con
 	return c.getOrLoad(ctx, key, StalePolicy{}, func(ctx context.Context) (T, time.Duration, error) {
 		value, err := load(ctx)
 		return value, 0, err
-	}, publish)
+	}, publish, nil)
 }
 
-func (c *Cache[T]) getOrLoad(ctx context.Context, key string, policy StalePolicy, load func(context.Context) (T, time.Duration, error), publish func(T, error)) (T, error) {
+func (c *Cache[T]) getOrLoad(ctx context.Context, key string, policy StalePolicy, load func(context.Context) (T, time.Duration, error), publish func(T, error), check func(T) error) (T, error) {
 	c.mu.Lock()
 	if e, ok := c.get(key); ok && c.now().Before(e.freshUntil) {
 		c.stats.Hits++
@@ -236,7 +241,7 @@ func (c *Cache[T]) getOrLoad(ctx context.Context, key string, policy StalePolicy
 		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), loadTimeout)
 		call = &pendingLoad[T]{done: make(chan struct{}), cancel: cancel, err: errIncompleteLoad}
 		c.pending[key] = call
-		go c.load(loadCtx, key, call, policy, load, publish)
+		go c.load(loadCtx, key, call, policy, load, publish, check)
 	}
 	call.waiters++
 	c.mu.Unlock()
@@ -260,7 +265,7 @@ func (c *Cache[T]) getOrLoad(ctx context.Context, key string, policy StalePolicy
 	}
 }
 
-func (c *Cache[T]) load(ctx context.Context, key string, call *pendingLoad[T], policy StalePolicy, load func(context.Context) (T, time.Duration, error), publish func(T, error)) {
+func (c *Cache[T]) load(ctx context.Context, key string, call *pendingLoad[T], policy StalePolicy, load func(context.Context) (T, time.Duration, error), publish func(T, error), check func(T) error) {
 	var ttl time.Duration
 	defer call.cancel()
 	defer func() {
@@ -275,6 +280,12 @@ func (c *Cache[T]) load(ctx context.Context, key string, call *pendingLoad[T], p
 		}
 		allowStale := call.err != nil && policy.Window > 0 && policy.Allow != nil && policy.Allow(call.err)
 		c.mu.Lock()
+		if call.err == nil && check != nil {
+			if err := check(call.value); err != nil {
+				var zero T
+				call.value, call.err, ttl = zero, err, 0
+			}
+		}
 		if call.invalidated != nil {
 			var zero T
 			call.value, call.err = zero, call.invalidated

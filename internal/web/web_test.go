@@ -963,3 +963,44 @@ func TestHealthEndpointIsPublicAndUpstreamIndependent(t *testing.T) {
 		}
 	}
 }
+
+type privacyRaceProvider struct {
+	fixtureProvider
+	started chan struct{}
+	resume  chan struct{}
+}
+
+func (p *privacyRaceProvider) GetPost(ctx context.Context, shortcode string) (instagram.Post, error) {
+	close(p.started)
+	select {
+	case <-p.resume:
+		return instagram.Post{Shortcode: shortcode, Author: "Sample", Media: []instagram.Media{{URL: "https://a.fbcdn.net/photo.jpg"}}}, nil
+	case <-ctx.Done():
+		return instagram.Post{}, ctx.Err()
+	}
+}
+
+func TestUncachedInFlightPostCannotPublishAfterPrivateVerdict(t *testing.T) {
+	p := &privacyRaceProvider{fixtureProvider: fixtureProvider{err: instagram.ErrPrivate}, started: make(chan struct{}), resume: make(chan struct{})}
+	h := New(p, proxy.New(), testCachePolicy)
+	done := make(chan int, 1)
+	go func() { done <- testRequest(h, "/p/AbCdEf").Code }()
+	select {
+	case <-p.started:
+	case <-time.After(time.Second):
+		t.Fatal("post lookup did not start")
+	}
+	profile := testRequest(h, "/sample")
+	close(p.resume)
+	if profile.Code != http.StatusForbidden || <-done != http.StatusForbidden {
+		t.Fatal("privacy verdict did not block the in-flight post")
+	}
+	if body := testRequest(h, "/-/metrics").Body.String(); !strings.Contains(body, `"post_cache": {`) {
+		t.Fatal("missing post cache metrics")
+	} else {
+		var metrics struct{ Metadata metadataMetrics }
+		if err := json.Unmarshal([]byte(body), &metrics); err != nil || metrics.Metadata.PostCache.Entries != 0 {
+			t.Fatalf("private post was retained: %+v, %v", metrics.Metadata.PostCache, err)
+		}
+	}
+}
