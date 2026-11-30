@@ -219,10 +219,11 @@ func (p *pagingFixture) GetProfilePosts(_ context.Context, profile instagram.Pro
 
 func (p *fixtureProvider) GetProfile(context.Context, string) (instagram.Profile, error) {
 	p.profileCalls++
-	count := 12
+	posts, followers, following := 12, 1234, 56
 	profile := instagram.Profile{
 		Username: "sample", DisplayName: "Sample", Bio: "<script>x</script>",
-		AvatarURL: "https://a.cdninstagram.com/avatar.jpg", PostCount: &count,
+		AvatarURL: "https://a.cdninstagram.com/avatar.jpg", PostCount: &posts,
+		FollowerCount: &followers, FollowingCount: &following,
 		PostsUnavailable: p.postsUnavailable,
 	}
 	if !p.postsUnavailable {
@@ -303,6 +304,18 @@ func TestRendersLocalMediaAndCachesProfiles(t *testing.T) {
 	}
 	if provider.profileCalls != 1 {
 		t.Fatalf("profile calls = %d", provider.profileCalls)
+	}
+}
+
+func TestProfileShowsFollowerAndFollowingCountsWithoutPostCount(t *testing.T) {
+	h := New(&fixtureProvider{}, proxy.New(), testCachePolicy)
+	w := testRequest(h, "/sample")
+	body := w.Body.String()
+	if w.Code != http.StatusOK || strings.Contains(body, "<dt>posts</dt>") ||
+		!strings.Contains(body, "<dt>followers</dt><dd>1,234</dd>") ||
+		!strings.Contains(body, "<dt>following</dt><dd>56</dd>") ||
+		!strings.Contains(body, `<h2 id="posts">posts</h2>`) {
+		t.Fatalf("unexpected profile counts or posts heading: %d %s", w.Code, body)
 	}
 }
 
