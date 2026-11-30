@@ -111,3 +111,9 @@ response percentiles are upper bounds from fixed timing buckets for upstream res
 set `GRAMLESS_BUILD_REVISION` at Docker build time to publish the source commit in `build_revision`. for Compose, set it in `.env` before building. standalone builds use embedded Go build metadata when available.
 
 `/-/status` is public and shows uptime, deployed revision, and recent upstream outcomes. an active cooldown remains visible while it lasts. other upstream signals expire after five minutes. the page never makes upstream calls or exposes detailed metrics.
+
+### bind address and resource limits
+
+standalone gramless listens on all interfaces by default. set `BIND_ADDR=127.0.0.1` when a reverse proxy on the same host is the only intended client, or use an unbracketed IPv6 address such as `::1`. the startup log reports the actual listener. with docker, leave `BIND_ADDR` empty unless you need to change the container listener, and keep the loopback host port mapping.
+
+compose accepts optional `GRAMLESS_CPUS` and `GRAMLESS_MEMORY_LIMIT` limits. for example, start a trial with `GRAMLESS_CPUS=1` and `GRAMLESS_MEMORY_LIMIT=256m` and check the instance under representative browsing and media traffic. zero leaves the limit unset. on SIGTERM or SIGINT, gramless gives active requests up to 10 seconds to finish.

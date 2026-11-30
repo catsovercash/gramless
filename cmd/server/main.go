@@ -1,15 +1,19 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"log"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
+	"os/signal"
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"gramless/internal/instagram"
@@ -134,8 +138,9 @@ func main() {
 	if port == "" {
 		port = "8080"
 	}
-	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
-		log.Fatal("PORT must be a TCP port between 1 and 65535")
+	address, err := serverAddress(os.Getenv("BIND_ADDR"), port)
+	if err != nil {
+		log.Fatal(err)
 	}
 
 	cachePolicy := metadataCachePolicy()
@@ -156,7 +161,7 @@ func main() {
 		MaxTransferBytes:  positiveIntEnv("MEDIA_MAX_TRANSFER_BYTES", 64),
 	})
 	server := &http.Server{
-		Addr:              ":" + port,
+		Addr:              address,
 		Handler:           web.New(provider, media, cachePolicy),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
@@ -164,6 +169,14 @@ func main() {
 		IdleTimeout:       time.Minute,
 		MaxHeaderBytes:    32 << 10,
 	}
-	log.Printf("starting gramless on http://localhost:%s", port)
-	log.Fatal(server.ListenAndServe())
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	listener, err := net.Listen("tcp", server.Addr)
+	if err != nil {
+		log.Fatalf("listen: %v", err)
+	}
+	log.Printf("gramless listening on %s", listener.Addr())
+	if err := serveUntilShutdown(ctx, server, listener, 10*time.Second); err != nil {
+		log.Fatal(err)
+	}
 }

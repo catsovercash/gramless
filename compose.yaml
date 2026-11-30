@@ -8,6 +8,7 @@ services:
       - "127.0.0.1:${GRAMLESS_PORT:-8080}:8080"
     environment:
       PORT: "8080"
+      BIND_ADDR: "${BIND_ADDR:-}"
       CACHE_TTL: "${CACHE_TTL:-}"
       CACHE_PROFILE_TTL: "${CACHE_PROFILE_TTL:-}"
       CACHE_LATEST_TTL: "${CACHE_LATEST_TTL:-}"
@@ -28,5 +29,8 @@ services:
       HTTP_PROXY: "${GRAMLESS_HTTP_PROXY:-}"
       MEDIA_MAX_STREAMS: "${MEDIA_MAX_STREAMS:-16}"
       MEDIA_MAX_TRANSFER_BYTES: "${MEDIA_MAX_TRANSFER_BYTES:-67108864}"
+    cpus: "${GRAMLESS_CPUS:-0}"
+    mem_limit: "${GRAMLESS_MEMORY_LIMIT:-0}"
+    stop_grace_period: 15s
     read_only: true
     restart: unless-stopped
