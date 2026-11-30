@@ -1004,3 +1004,30 @@ func TestUncachedInFlightPostCannotPublishAfterPrivateVerdict(t *testing.T) {
 		}
 	}
 }
+
+type mediaRefreshProvider struct {
+	fixtureProvider
+	loads int
+}
+
+func (p *mediaRefreshProvider) GetPost(_ context.Context, shortcode string) (instagram.Post, error) {
+	p.loads++
+	return instagram.Post{Shortcode: shortcode, Author: "sample",
+		Media: []instagram.Media{{URL: "https://a.fbcdn.net/photo.jpg"}}}, nil
+}
+
+func TestReopeningPostRevalidatesUnavailableMediaOnce(t *testing.T) {
+	provider := &mediaRefreshProvider{}
+	var unavailableAt time.Time
+	h := newWebHandler(provider, proxy.New(), testCachePolicy, func(raw string, loadedAt time.Time) bool {
+		return raw == "https://a.fbcdn.net/photo.jpg" && unavailableAt.After(loadedAt)
+	})
+	for i, loads := range []int{1, 1, 2, 2} {
+		if i == 2 {
+			unavailableAt = time.Now()
+		}
+		if w := testRequest(h, "/p/AbCdEf"); w.Code != http.StatusOK || provider.loads != loads {
+			t.Fatalf("visit %d returned %d with %d loads, want 200 and %d loads", i, w.Code, provider.loads, loads)
+		}
+	}
+}

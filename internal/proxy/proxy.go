@@ -3,6 +3,7 @@ package proxy
 
 import (
 	"crypto/cipher"
+	"crypto/sha256"
 	"io"
 	"math"
 	"mime"
@@ -39,6 +40,8 @@ type Handler struct {
 	streams               chan struct{}
 	maxTransferBytes      int64
 	previews              *previewCache
+	unavailableMu         sync.Mutex
+	unavailable           *cache.Cache[time.Time]
 	requests              atomic.Uint64
 	upstreamRequests      atomic.Uint64
 	admittedFetches       atomic.Uint64
@@ -122,6 +125,7 @@ func newHandlerWithLimits(transport http.RoundTripper, limits Limits) *Handler {
 	}
 	h := &Handler{
 		previews: newPreviewCache(), streams: make(chan struct{}, limits.ConcurrentStreams),
+		unavailable:      cache.New[time.Time](referenceTTL, 4096),
 		maxTransferBytes: limits.MaxTransferBytes, references: newReferenceCipher(), now: time.Now,
 	}
 	h.client = &http.Client{
@@ -356,6 +360,26 @@ func (h *Handler) fetchMedia(req *http.Request) (*http.Response, mediaFailure) {
 	return resp, mediaFailure{}
 }
 
+// MediaUnavailableSince reports a recent CDN rejection of a provider-supplied URL.
+func (h *Handler) MediaUnavailableSince(raw string, loadedAt time.Time) bool {
+	if raw == "" {
+		return false
+	}
+	digest := sha256.Sum256([]byte(raw))
+	when, ok := h.unavailable.Get(string(digest[:]))
+	return ok && when.After(loadedAt)
+}
+
+func (h *Handler) recordUnavailableMedia(raw string) {
+	digest := sha256.Sum256([]byte(raw))
+	key := string(digest[:])
+	h.unavailableMu.Lock()
+	defer h.unavailableMu.Unlock()
+	if _, exists := h.unavailable.Get(key); !exists {
+		h.unavailable.Set(key, h.now())
+	}
+}
+
 func (h *Handler) validateMedia(req *http.Request, resp *http.Response) mediaFailure {
 	contentRange := resp.Header.Get("Content-Range")
 	size := resp.ContentLength
@@ -374,6 +398,7 @@ func (h *Handler) validateMedia(req *http.Request, resp *http.Response) mediaFai
 		}
 		return mediaFailure{status: resp.StatusCode, message: "range unavailable.", contentRange: contentRange}
 	case http.StatusForbidden, http.StatusNotFound, http.StatusGone:
+		h.recordUnavailableMedia(req.URL.String())
 		return mediaFailure{status: http.StatusGone, message: "instagram media expired or was removed. reopen the original post or highlight later for a fresh link."}
 	case http.StatusTooManyRequests:
 		return mediaFailure{status: resp.StatusCode, message: "this instance has been limited. instagram is temporarily limiting media requests from this instance."}

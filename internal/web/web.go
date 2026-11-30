@@ -42,6 +42,7 @@ var (
 const missingTTL = 30 * time.Second
 
 type site struct {
+	mediaUnavailable      func(string, time.Time) bool
 	accountVerdicts       *cache.Cache[error]
 	incoming              atomic.Uint64
 	metadataIncoming      atomic.Uint64
@@ -98,11 +99,13 @@ type mediaView struct {
 }
 
 type postView struct {
-	post  instagram.Post
-	media []mediaView
+	loadedAt time.Time
+	post     instagram.Post
+	media    []mediaView
 }
 
 type reelView struct {
+	loadedAt     time.Time
 	Title, Owner string
 	Media        []mediaView
 }
@@ -119,12 +122,17 @@ type CachePolicy struct {
 }
 
 func New(provider instagram.Provider, media *proxy.Handler, policy CachePolicy) http.Handler {
+	return newWebHandler(provider, media, policy, media.MediaUnavailableSince)
+}
+
+func newWebHandler(provider instagram.Provider, media *proxy.Handler, policy CachePolicy, mediaUnavailable func(string, time.Time) bool) http.Handler {
 	if policy.LatestTTL == 0 {
 		policy.LatestTTL = policy.ProfileTTL
 	}
 	s := &site{
-		accountVerdicts: cache.New[error](time.Minute, 4096),
-		startedAt:       time.Now(),
+		mediaUnavailable: mediaUnavailable,
+		accountVerdicts:  cache.New[error](time.Minute, 4096),
+		startedAt:        time.Now(),
 		page: template.Must(template.New("page").Funcs(template.FuncMap{
 			"styleURL":      func() string { return styleURL },
 			"iconURL":       func() string { return iconURL },
@@ -270,6 +278,7 @@ func (s *site) post(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, instagram.ErrNotFound)
 		return
 	}
+	s.posts.DiscardIf(shortcode, func(view postView) bool { return s.hasUnavailableMedia(view.media, view.loadedAt) })
 	view, err := getMetadata(r.Context(), s.posts, shortcode, s.cachePolicy.PostTTL, s.stalePolicy, func(view postView) error { return s.accountVerdict(view.post.Author) }, func(ctx context.Context) (postView, error) {
 		view, err := s.loadPost(ctx, shortcode)
 		if unavailableContent(err) {
@@ -304,7 +313,7 @@ func (s *site) loadPost(ctx context.Context, shortcode string) (postView, error)
 	if len(media) == 0 {
 		return postView{}, instagram.ErrUpstream
 	}
-	return postView{post: post, media: media}, nil
+	return postView{post: post, media: media, loadedAt: time.Now()}, nil
 }
 
 func buildMediaViews(items []instagram.Media, filename string) []mediaView {
@@ -337,6 +346,7 @@ func (s *site) highlight(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, instagram.ErrNotFound)
 		return
 	}
+	s.highlights.DiscardIf(id, func(view reelView) bool { return s.hasUnavailableMedia(view.Media, view.loadedAt) })
 	view, err := getMetadata(r.Context(), s.highlights, id, s.cachePolicy.PostTTL, s.stalePolicy, func(view reelView) error { return s.accountVerdict(view.Owner) }, func(ctx context.Context) (reelView, error) {
 		reel, err := provider.GetHighlight(ctx, id)
 		if unavailableContent(err) {
@@ -379,7 +389,16 @@ func newHighlightView(reel instagram.StoryReel, id string) (reelView, error) {
 	if title == "" {
 		title = "highlight"
 	}
-	return reelView{Title: title, Owner: reel.Owner, Media: media}, nil
+	return reelView{Title: title, Owner: reel.Owner, Media: media, loadedAt: time.Now()}, nil
+}
+
+func (s *site) hasUnavailableMedia(media []mediaView, loadedAt time.Time) bool {
+	for _, item := range media {
+		if s.mediaUnavailable(item.Src, loadedAt) || s.mediaUnavailable(item.Poster, loadedAt) {
+			return true
+		}
+	}
+	return false
 }
 
 func isTransientMetadataError(err error) bool {

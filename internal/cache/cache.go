@@ -99,6 +99,15 @@ func (c *Cache[T]) Store(key string, value T, err error, ttl, stale time.Duratio
 	c.set(key, value, err, ttl, stale)
 }
 
+// DiscardIf drops a retained value if it still matches, leaving any shared load in progress.
+func (c *Cache[T]) DiscardIf(key string, discard func(T) bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if entry, ok := c.get(key); ok && entry.err == nil && discard(entry.value) {
+		delete(c.entries, key)
+	}
+}
+
 // Invalidate removes matching entries and discards matching in-flight results.
 func (c *Cache[T]) Invalidate(match func(string, T) bool, err error) {
 	c.mu.Lock()

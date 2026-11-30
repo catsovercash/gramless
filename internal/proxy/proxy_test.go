@@ -421,7 +421,13 @@ func TestUnavailableCDNMediaReturnsRefreshGuidance(t *testing.T) {
 			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader("upstream details"))}, nil
 		}))
 		w := httptest.NewRecorder()
+		loadedAt := time.Now().Add(-time.Second)
 		h.ServeHTTP(w, httptest.NewRequest("GET", h.Reference("https://a.fbcdn.net/expired.jpg", false), nil))
+		if !h.MediaUnavailableSince("https://a.fbcdn.net/expired.jpg", loadedAt) ||
+			h.MediaUnavailableSince("https://a.fbcdn.net/other.jpg", loadedAt) ||
+			h.MediaUnavailableSince("https://a.fbcdn.net/expired.jpg", time.Now()) {
+			t.Fatal("CDN rejection should mark only older metadata for the affected URL")
+		}
 		if w.Code != 410 || !strings.Contains(w.Body.String(), "fresh link") || strings.Contains(w.Body.String(), "upstream details") {
 			t.Fatalf("CDN %d: got %d %q", status, w.Code, w.Body.String())
 		}
