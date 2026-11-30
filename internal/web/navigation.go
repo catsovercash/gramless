@@ -39,7 +39,7 @@ func galleryFor(r *http.Request, media []mediaView) galleryView {
 	}
 	view.Paged = true
 	view.Media = media[slide-1 : slide]
-	link := url.URL{Path: r.URL.Path, Fragment: "media"}
+	link := url.URL{Path: r.URL.Path}
 	params := url.Values{}
 	for _, key := range []string{"from", "after"} {
 		if value := query.Get(key); value != "" {

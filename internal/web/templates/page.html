@@ -139,7 +139,7 @@
 {{end}}
 
 {{define "media-viewer"}}
-<div class="media-viewer" id="media">
+<div class="media-viewer">
   {{template "viewer-back" .BackURL}}
   {{template "media-gallery" .Gallery}}
 </div>
@@ -186,6 +186,11 @@
 
 {{define "post-download"}}
 {{$kind := "photo"}}{{if .Video}}{{$kind = "video"}}{{end}}
-{{$slide := .Slide}}
-{{with downloadURL .Src .DownloadName}}<div class="download-action"><a href="{{.}}"{{if $slide}} aria-label="download {{$kind}} from slide {{$slide}}"{{end}}>download {{$kind}}</a></div>{{end}}
+{{$label := printf "download %s" $kind}}
+{{if .Slide}}{{$label = printf "%s from slide %d" $label .Slide}}{{end}}
+{{with downloadURL .Src .DownloadName}}
+<div class="download-action">
+  <a href="{{.}}" aria-label="{{$label}}" title="{{$label}}"><span class="download-icon" aria-hidden="true"></span></a>
+</div>
+{{end}}
 {{end}}

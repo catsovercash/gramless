@@ -344,11 +344,10 @@ func TestVideoCarouselOnlyRendersTheSelectedSlide(t *testing.T) {
 		t.Fatalf("photo slide includes unexpected media: %d %s", photo.Code, body)
 	}
 	videoURL := viewerLink(t, photo, "/p/OlderPost12?")
-	if !strings.HasSuffix(videoURL, "&from=sample&slide=2#media") {
+	if !strings.HasSuffix(videoURL, "&from=sample&slide=2") {
 		t.Fatalf("unexpected next slide link %q", videoURL)
 	}
-	videoPath, _ := strings.CutSuffix(videoURL, "#media")
-	video := testRequest(h, videoPath)
+	video := testRequest(h, videoURL)
 	if body := video.Body.String(); video.Code != http.StatusOK || strings.Count(body, `class="carousel-slide"`) != 1 ||
 		strings.Count(body, "<video ") != 1 || !strings.Contains(body, "2 / 2") || !strings.Contains(body, `aria-label="download video from slide 2"`) ||
 		strings.Contains(body, "download photo") || strings.Contains(body, "<script") {
@@ -358,11 +357,10 @@ func TestVideoCarouselOnlyRendersTheSelectedSlide(t *testing.T) {
 		t.Fatalf("back link %q did not restore the original profile page and tile", back)
 	}
 	previousURL := viewerLink(t, video, "/p/OlderPost12?")
-	previousPath, ok := strings.CutSuffix(previousURL, "#media")
-	if !ok || !strings.HasSuffix(previousPath, "&from=sample&slide=1") {
+	if !strings.HasSuffix(previousURL, "&from=sample&slide=1") {
 		t.Fatalf("unexpected previous slide link %q", previousURL)
 	}
-	for _, path := range []string{previousPath, postPath + "&slide=999", postPath + "&slide=invalid"} {
+	for _, path := range []string{previousURL, postPath + "&slide=999", postPath + "&slide=invalid"} {
 		w := testRequest(h, path)
 		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "1 / 2") || strings.Contains(w.Body.String(), "<video ") {
 			t.Errorf("%s did not show the first slide: %d %s", path, w.Code, w.Body)
@@ -376,10 +374,11 @@ func TestSingleMediaPostHasNoCarouselControls(t *testing.T) {
 	body := w.Body.String()
 	if w.Code != 200 || !strings.Contains(body, `<video controls playsinline preload="metadata"`) ||
 		strings.Contains(body, `aria-label="media carousel"`) || strings.Contains(body, "next slide") ||
-		strings.Count(body, ">download video</a>") != 1 {
+		strings.Count(body, `aria-label="download video"`) != 1 ||
+		strings.Count(body, `<span class="download-icon" aria-hidden="true"></span>`) != 1 || strings.Contains(body, ">download video</a>") {
 		t.Fatalf("single media post: status %d, body %s", w.Code, body)
 	}
-	if strings.Index(body, ">download video</a>") > strings.Index(body, "<video ") {
+	if strings.Index(body, `aria-label="download video"`) > strings.Index(body, "<video ") {
 		t.Fatal("the download control must precede the video")
 	}
 }

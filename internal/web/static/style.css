@@ -109,16 +109,29 @@ main.shell { padding-block: clamp(1.5rem, 5vw, 3rem); }
 .download-action > a {
   display: grid;
   place-items: center;
+  min-width: 2.75rem;
   min-height: 3.5rem;
-  padding: .5rem .65rem;
-  font: 650 .95rem/1.2 var(--ui-font);
   text-decoration: none;
+}
+.download-icon {
+  display: grid;
+  justify-items: center;
+  font: 1.25rem/.75 var(--ui-font);
+}
+.download-icon::before { content: "↓"; }
+.download-icon::after {
+  content: "";
+  width: 1rem;
+  height: .3rem;
+  border: 1.5px solid currentColor;
+  border-top: 0;
+  border-radius: 0 0 .15rem .15rem;
 }
 .post-pages > a:hover, .download-action > a:hover, .profile-back:hover { color: #a8bdff; }
 
 .tile[id], .profile-story[id], .highlights a[id], #posts { scroll-margin-top: 1rem; }
 .post { max-width: 42rem; margin-inline: auto; }
-.media-viewer { position: relative; scroll-margin-top: 1rem; --download-row-center-offset: 1.875rem; }
+.media-viewer { position: relative; --download-row-center-offset: 1.875rem; }
 .profile-back {
   display: inline-grid;
   place-items: center;
