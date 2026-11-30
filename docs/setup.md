@@ -54,26 +54,7 @@ confirmed missing profiles and posts are cached for 30 seconds. when a refresh f
 
 ### public media limits with nginx
 
-set these zones in the `http` context of the public-facing nginx instance.
-
-```nginx
-limit_req_zone $binary_remote_addr zone=gramless_media_rate:10m rate=5r/s;
-limit_conn_zone $binary_remote_addr zone=gramless_media_connections:10m;
-```
-
-add this location to the gramless https virtual host. adjust the loopback port if you changed `GRAMLESS_PORT`. the example allows a burst of 30 thumbnail requests and up to six active media requests per client ip.
-
-```nginx
-location = /proxy {
-    limit_req zone=gramless_media_rate burst=30 nodelay;
-    limit_req_status 429;
-    limit_conn gramless_media_connections 6;
-    limit_conn_status 429;
-    access_log off;
-    proxy_buffering off;
-    proxy_pass http://127.0.0.1:8080;
-}
-```
+include [media-zones.conf](nginx/media-zones.conf) in the nginx `http` context and [media-location.conf](nginx/media-location.conf) in the gramless HTTPS server block. edit the upstream port if you changed `GRAMLESS_PORT`. the policy allows five requests per second with a burst of 30 and up to six concurrent media requests per client IP. leave media access logging disabled by adding `access_log off;` inside the location.
 
 keep gramless bound to loopback so public requests pass through the limits. if another trusted proxy fronts nginx, configure nginx to recover the client address only from that proxy.
 
