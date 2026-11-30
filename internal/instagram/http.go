@@ -37,6 +37,8 @@ type HTTPProvider struct {
 }
 
 type FetchStats struct {
+	QueueOccupancy             int        `json:"queue_occupancy"`
+	QueueCapacity              int        `json:"queue_capacity"`
 	CooldownActive             bool       `json:"cooldown_active"`
 	CooldownRemainingMS        int64      `json:"cooldown_remaining_ms"`
 	CooldownUntil              *time.Time `json:"cooldown_until,omitempty"`
@@ -51,6 +53,7 @@ type FetchStats struct {
 
 func (h *HTTPProvider) Stats() FetchStats {
 	stats := FetchStats{
+		QueueOccupancy: len(h.throttle.pending), QueueCapacity: cap(h.throttle.pending),
 		UpstreamRequests: h.requests.Load(), UpstreamRateLimited: h.limited.Load(),
 		UpstreamGraphQLRateLimited: h.graphqlLimited.Load(), UpstreamLoginRequired: h.login.Load(), UpstreamTimeout: h.timeouts.Load(),
 		UpstreamNetworkError: h.network.Load(), UpstreamUnexpectedResponse: h.unexpected.Load(),

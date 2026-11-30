@@ -92,3 +92,38 @@ func TestCooldownMetricsCountDownAndExpire(t *testing.T) {
 		t.Fatalf("unexpected expired cooldown: %+v", stats)
 	}
 }
+
+func TestQueueMetricsTrackActiveAndWaitingRequests(t *testing.T) {
+	p := NewHTTPProviderWithThrottle(&http.Client{}, "", ThrottleConfig{QueueCapacity: 2})
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	release, err := p.throttle.acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	queued := make(chan struct{}, 1)
+	exited := make(chan error, 1)
+	go func() {
+		done, err := p.throttle.acquire(queuedContext{Context: ctx, queued: queued})
+		if done != nil {
+			done()
+		}
+		exited <- err
+	}()
+	select {
+	case <-queued:
+	case <-ctx.Done():
+		t.Fatal("second request never queued")
+	}
+	if stats := p.Stats(); stats.QueueOccupancy != 2 || stats.QueueCapacity != 2 {
+		t.Fatalf("unexpected occupied queue: %+v", stats)
+	}
+	cancel()
+	if err := <-exited; !errors.Is(err, context.Canceled) {
+		t.Fatalf("queued request returned %v", err)
+	}
+	if stats := p.Stats(); stats.QueueOccupancy != 1 {
+		t.Fatalf("canceled request left a queue slot occupied: %+v", stats)
+	}
+}

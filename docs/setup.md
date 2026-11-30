@@ -77,6 +77,8 @@ open `http://localhost:8080/-/metrics` to see per-instance counters. compare the
 
 metadata `cooldown_active` reports an upstream rate-limit pause. `cooldown_remaining_ms` is its remaining time in milliseconds. `cooldown_until` is the UTC deadline and only appears during a pause.
 
+metadata `queue_occupancy` counts active and waiting metadata lookups, and `queue_capacity` is the configured slot limit.
+
 cache `hits` count retained results, `shared` counts requests that joined a fetch in progress, and `loads` counts new cache loads. the endpoint is reachable wherever gramless is exposed. it returns aggregate counts without ips, usernames, or urls. counters reset on restart.
 
 ## instagram provider
