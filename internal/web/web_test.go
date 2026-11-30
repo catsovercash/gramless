@@ -586,42 +586,13 @@ func TestActiveStoryLinkAndUnavailableState(t *testing.T) {
 	}
 }
 
-type profileSectionsFixture struct {
-	fixtureProvider
-	sectionCalls []instagram.ProfileSection
-}
-
-func (p *profileSectionsFixture) GetProfileSection(_ context.Context, _ string, section instagram.ProfileSection) ([]instagram.PostPreview, error) {
-	p.sectionCalls = append(p.sectionCalls, section)
-	if section == instagram.ProfileTagged {
-		return nil, instagram.ErrLoginRequired
-	}
-	return []instagram.PostPreview{{Shortcode: "JustAReel", Video: true}}, nil
-}
-
-func TestProfileTabsKeepTheirGridsSeparate(t *testing.T) {
-	provider := &profileSectionsFixture{}
-	h := New(provider, proxy.New(), testCachePolicy)
-	posts := testRequest(h, "/sample")
-	if posts.Code != http.StatusOK || !strings.Contains(posts.Body.String(), `href="/sample" aria-current="page">posts</a>`) ||
-		!strings.Contains(posts.Body.String(), `href="/p/AbCdEf12345"`) || len(provider.sectionCalls) != 0 {
-		t.Fatalf("default profile returned %d and made %v section requests", posts.Code, provider.sectionCalls)
-	}
-	reels := testRequest(h, "/sample?tab=reels")
-	if reels.Code != http.StatusOK || !strings.Contains(reels.Body.String(), `href="/sample?tab=reels" aria-current="page">reels</a>`) ||
-		!strings.Contains(reels.Body.String(), `href="/p/JustAReel"`) || strings.Contains(reels.Body.String(), `href="/p/AbCdEf12345"`) {
-		t.Fatalf("reels tab returned %d: %s", reels.Code, reels.Body)
-	}
-	tagged := testRequest(h, "/sample?tab=tagged")
-	if tagged.Code != http.StatusForbidden || !strings.Contains(tagged.Body.String(), `href="/sample?tab=tagged" aria-current="page">tagged</a>`) ||
-		!strings.Contains(tagged.Body.String(), "Instagram asked this instance to sign in") ||
-		strings.Contains(tagged.Body.String(), `href="/p/JustAReel"`) {
-		t.Fatalf("tagged tab returned %d: %s", tagged.Code, tagged.Body)
-	}
-	if w := testRequest(h, "/sample?tab=reels&after=bad"); w.Code != http.StatusBadRequest {
-		t.Fatalf("cursor accepted on reels tab, status %d", w.Code)
-	}
-	if len(provider.sectionCalls) != 2 || provider.sectionCalls[0] != instagram.ProfileReels || provider.sectionCalls[1] != instagram.ProfileTagged {
-		t.Fatalf("section requests = %v", provider.sectionCalls)
+func TestFormerProfileTabsUseThePostsGrid(t *testing.T) {
+	h := New(&fixtureProvider{}, proxy.New(), testCachePolicy)
+	for _, path := range []string{"/sample", "/sample?tab=reels", "/sample?tab=tagged"} {
+		w := testRequest(h, path)
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `href="/p/AbCdEf12345"`) ||
+			strings.Contains(w.Body.String(), `class="profile-tabs"`) {
+			t.Errorf("%s returned %d and did not show the shared posts grid", path, w.Code)
+		}
 	}
 }

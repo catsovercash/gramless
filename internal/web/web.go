@@ -45,7 +45,6 @@ type site struct {
 	provider    instagram.Provider
 	profiles    *cache.Cache[instagram.Profile]
 	older       *cache.Cache[instagram.PostPage]
-	sections    *cache.Cache[[]instagram.PostPreview]
 	posts       *cache.Cache[postView]
 	highlights  *cache.Cache[reelView]
 	stories     *cache.Cache[reelView]
@@ -64,8 +63,6 @@ type pageData struct {
 	Profile               *instagram.Profile
 	Post                  *instagram.Post
 	Reel                  *reelView
-	ProfileTabs           bool
-	Section               instagram.ProfileSection
 	Media                 []mediaView
 }
 
@@ -109,7 +106,6 @@ func New(provider instagram.Provider, media *proxy.Handler, policy CachePolicy) 
 		provider:    provider,
 		profiles:    cache.New[instagram.Profile](policy.ProfileTTL, 512),
 		older:       cache.New[instagram.PostPage](policy.GridTTL, 512),
-		sections:    cache.New[[]instagram.PostPreview](policy.GridTTL, 256),
 		posts:       cache.New[postView](policy.PostTTL, 512),
 		highlights:  cache.New[reelView](policy.PostTTL, 128),
 		stories:     cache.New[reelView](time.Minute, 128),
@@ -170,16 +166,10 @@ func (s *site) profile(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, instagram.ErrNotFound)
 		return
 	}
-	section := instagram.ProfileSection(r.URL.Query().Get("tab"))
-	sections, canBrowse := s.provider.(instagram.ProfileSectionsProvider)
-	if section != "" && (!canBrowse || (section != instagram.ProfileReels && section != instagram.ProfileTagged)) {
-		s.writeError(w, instagram.ErrNotFound)
-		return
-	}
 	var after string
 	if token := r.URL.Query().Get("after"); token != "" {
 		after = s.readCursor(username, token)
-		if after == "" || section != "" {
+		if after == "" {
 			s.render(w, http.StatusBadRequest, pageData{Title: "invalid page", Message: "open the profile and select next page."})
 			return
 		}
@@ -197,11 +187,7 @@ func (s *site) profile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pager, canPage := s.provider.(instagram.ProfilePostsProvider)
-	data := pageData{Title: "@" + profile.Username, Profile: &profile, ProfileTabs: canBrowse, Section: section}
-	if section != "" {
-		s.renderProfileSection(w, r, data, sections, username)
-		return
-	}
+	data := pageData{Title: "@" + profile.Username, Profile: &profile}
 	status := http.StatusOK
 	next := profile.NextCursor
 	if after != "" {
@@ -224,23 +210,6 @@ func (s *site) profile(w http.ResponseWriter, r *http.Request) {
 	if canPage && next != after && instagram.ValidCursor(next) {
 		token := s.signCursor(username, next) + "." + next
 		data.NextPageURL = "/" + username + "?after=" + url.QueryEscape(token) + "#posts"
-	}
-	s.render(w, status, data)
-}
-
-func (s *site) renderProfileSection(w http.ResponseWriter, r *http.Request, data pageData, provider instagram.ProfileSectionsProvider, username string) {
-	section := data.Section
-	key := username + ":" + string(section)
-	posts, err := getMetadata(r.Context(), s.sections, key, s.cachePolicy.GridTTL, s.stalePolicy, func(ctx context.Context) ([]instagram.PostPreview, error) {
-		return provider.GetProfileSection(ctx, username, section)
-	})
-	data.Profile.Posts = posts
-	status := http.StatusOK
-	if errors.Is(err, instagram.ErrLoginRequired) {
-		status, data.ErrorTitle = http.StatusForbidden, "sign-in required"
-		data.Message = "Instagram asked this instance to sign in to view this section."
-	} else if err != nil {
-		status, data.ErrorTitle, data.Message = s.errorDetails(w, err)
 	}
 	s.render(w, status, data)
 }

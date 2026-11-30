@@ -59,15 +59,8 @@
     </ul>
   </section>
   {{end}}
-  {{if $.ProfileTabs}}
-  <nav class="profile-tabs" aria-label="profile grids">
-    <a href="/{{.Username}}"{{if not $.Section}} aria-current="page"{{end}}>posts</a>
-    <a href="/{{.Username}}?tab=reels"{{if eq $.Section "reels"}} aria-current="page"{{end}}>reels</a>
-    <a href="/{{.Username}}?tab=tagged"{{if eq $.Section "tagged"}} aria-current="page"{{end}}>tagged</a>
-  </nav>
-  {{end}}
   <section aria-labelledby="posts">
-    <h2 id="posts">{{if eq $.Section "reels"}}recent reels{{else if eq $.Section "tagged"}}tagged posts{{else if $.OlderPage}}older posts{{else}}recent posts{{end}}</h2>
+    <h2 id="posts">{{if $.OlderPage}}older posts{{else}}recent posts{{end}}</h2>
     {{if $.Message}}
     <p class="muted" role="alert"><strong>{{$.ErrorTitle}}.</strong> {{$.Message}}</p>
     {{else if .Posts}}
@@ -81,8 +74,6 @@
       </li>
       {{end}}
     </ul>
-    {{else if eq $.Section "reels"}}<p class="muted">no public reels are available.</p>
-    {{else if eq $.Section "tagged"}}<p class="muted">no public tagged posts are available.</p>
     {{else if and .PostsUnavailable (not $.OlderPage)}}<p class="muted">recent posts are temporarily unavailable.</p>
     {{else if $.OlderPage}}<p class="muted">no more public posts are available.</p>
     {{else}}<p class="muted">no recent public posts are available.</p>{{end}}
