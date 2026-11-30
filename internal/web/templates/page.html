@@ -152,9 +152,9 @@
         {{range .Media}}
         <li class="carousel-slide">
           {{if not $.Paged}}<span class="slide-target" id="slide-{{.Slide}}" hidden></span>{{end}}
-          {{template "post-download" .}}
           <div class="slide-media">
             {{template "post-media" .}}
+            {{template "post-download" .}}
             <span class="slide-count" aria-hidden="true">{{.Slide}} / {{$.Count}}</span>
             {{$prev := $.PreviousURL}}{{$next := $.NextURL}}
             {{if not $.Paged}}
@@ -170,8 +170,10 @@
     </div>
     {{else}}
     {{with index .Media 0}}
-    {{template "post-download" .}}
-    <div class="media">{{template "post-media" .}}</div>
+    <div class="media">
+      {{template "post-media" .}}
+      {{template "post-download" .}}
+    </div>
     {{end}}
     {{end}}
 {{end}}
@@ -189,8 +191,6 @@
 {{$label := printf "download %s" $kind}}
 {{if .Slide}}{{$label = printf "%s from slide %d" $label .Slide}}{{end}}
 {{with downloadURL .Src .DownloadName}}
-<div class="download-action">
-  <a href="{{.}}" aria-label="{{$label}}" title="{{$label}}"><span class="download-icon" aria-hidden="true"></span></a>
-</div>
+<a class="download-action" href="{{.}}" aria-label="{{$label}}" title="{{$label}}"><span class="download-icon" aria-hidden="true"></span></a>
 {{end}}
 {{end}}

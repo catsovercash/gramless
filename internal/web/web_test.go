@@ -378,8 +378,10 @@ func TestSingleMediaPostHasNoCarouselControls(t *testing.T) {
 		strings.Count(body, `<span class="download-icon" aria-hidden="true"></span>`) != 1 || strings.Contains(body, ">download video</a>") {
 		t.Fatalf("single media post: status %d, body %s", w.Code, body)
 	}
-	if strings.Index(body, `aria-label="download video"`) > strings.Index(body, "<video ") {
-		t.Fatal("the download control must precede the video")
+	_, card, _ := strings.Cut(body, `<div class="media">`)
+	card, _, _ = strings.Cut(card, `</div>`)
+	if !strings.Contains(card, `aria-label="download video"`) {
+		t.Fatal("the download control must be inside the media card")
 	}
 }
 

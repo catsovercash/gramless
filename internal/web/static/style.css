@@ -106,17 +106,23 @@ main.shell { padding-block: clamp(1.5rem, 5vw, 3rem); }
   text-decoration: none;
 }
 .post-pages > button:disabled { opacity: .4; }
-.download-action > a {
+.download-action {
+  position: absolute;
+  inset-block-start: .25rem;
+  inset-inline-end: .25rem;
+  z-index: 1;
   display: grid;
   place-items: center;
-  min-width: 2.75rem;
-  min-height: 3.5rem;
+  width: 2.75rem;
+  height: 2.75rem;
+  color: #fff;
   text-decoration: none;
 }
 .download-icon {
   display: grid;
   justify-items: center;
   font: 1.25rem/.75 var(--ui-font);
+  filter: drop-shadow(0 0 2px #000) drop-shadow(0 1px 2px #000);
 }
 .download-icon::before { content: "↓"; }
 .download-icon::after {
@@ -127,11 +133,11 @@ main.shell { padding-block: clamp(1.5rem, 5vw, 3rem); }
   border-top: 0;
   border-radius: 0 0 .15rem .15rem;
 }
-.post-pages > a:hover, .download-action > a:hover, .profile-back:hover { color: #a8bdff; }
+.post-pages > a:hover, .download-action:hover, .profile-back:hover { color: #a8bdff; }
 
 .tile[id], .profile-story[id], .highlights a[id], #posts { scroll-margin-top: 1rem; }
 .post { max-width: 42rem; margin-inline: auto; }
-.media-viewer { position: relative; --download-row-center-offset: 1.875rem; }
+.media-viewer { position: relative; }
 .profile-back {
   display: inline-grid;
   place-items: center;
@@ -148,9 +154,6 @@ main.shell { padding-block: clamp(1.5rem, 5vw, 3rem); }
   translate: 0 -50%;
   margin: 0;
 }
-.media-viewer:has(.download-action) > .profile-back {
-  inset-block-start: calc(50% + var(--download-row-center-offset));
-}
 @media (max-width: 50rem) {
   .media-viewer { margin-inline-start: 2rem; }
   .media-viewer > .profile-back { inset-inline-end: 100%; }
@@ -159,8 +162,8 @@ main.shell { padding-block: clamp(1.5rem, 5vw, 3rem); }
 .post-heading a { text-decoration: none; }
 .post-heading h1 { font-size: 1.35rem; overflow-wrap: anywhere; }
 .post-heading time { font-size: .88rem; }
+.media { position: relative; }
 .media img, .media video { display: block; width: 100%; max-height: 85vh; object-fit: contain; border: 1px solid var(--border); border-radius: .35rem; background: var(--surface); }
-.download-action { display: flex; justify-content: flex-end; padding-block-end: .25rem; }
 .carousel-frame { position: relative; }
 .carousel {
   position: relative;
@@ -209,6 +212,7 @@ main.shell { padding-block: clamp(1.5rem, 5vw, 3rem); }
 .slide-prev { inset-inline-start: .65rem; }
 .slide-next { inset-inline-end: .65rem; }
 .slide-count { inset-block-start: .65rem; inset-inline-end: .65rem; padding: .2rem .55rem; border-radius: 1rem; background: #0e0e0edb; font-size: .8rem; font-variant-numeric: tabular-nums; }
+.download-action + .slide-count { inset-inline-end: 3rem; }
 
 @supports selector(::scroll-button(right)) {
   .carousel-photos:not(:has(.slide-target:target)) {
@@ -240,9 +244,6 @@ main.shell { padding-block: clamp(1.5rem, 5vw, 3rem); }
     font: 1.75rem/1 var(--ui-font);
     cursor: pointer;
     text-shadow: 0 1px 3px #000, 0 0 .5rem #000;
-  }
-  .carousel-photos:has(.download-action):not(:has(.slide-target:target))::scroll-button(*) {
-    inset-block-start: calc(50% + var(--download-row-center-offset));
   }
   .carousel-photos:not(:has(.slide-target:target))::scroll-button(left) {
     content: "‹" / "previous slide";
