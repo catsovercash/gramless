@@ -949,3 +949,17 @@ func TestMetricsBearerToken(t *testing.T) {
 		}
 	}
 }
+
+func TestHealthEndpointIsPublicAndUpstreamIndependent(t *testing.T) {
+	policy := testCachePolicy
+	policy.MetricsToken = "scraper-secret"
+	provider := &fixtureProvider{err: instagram.ErrUpstream}
+	h := New(provider, proxy.New(), policy)
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(method, "/healthz", nil))
+		if w.Code != http.StatusNoContent || w.Body.Len() != 0 || provider.profileCalls != 0 {
+			t.Fatalf("%s health check returned %d with body %q and %d profile calls", method, w.Code, w.Body.String(), provider.profileCalls)
+		}
+	}
+}

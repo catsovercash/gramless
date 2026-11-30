@@ -60,6 +60,8 @@ keep gramless bound to loopback so public requests pass through the limits. if a
 
 ## diagnostics
 
+`GET /healthz` and `HEAD /healthz` return HTTP 204 when gramless can serve requests. the endpoint is public and makes no Instagram, CDN, or cache lookups.
+
 set `METRICS_TOKEN` to a secret to require an `Authorization: Bearer <token>` header on `/-/metrics`. forward that header and use HTTPS when scraping over a network. with an empty token, detailed metrics are public.
 
 open `http://localhost:8080/-/metrics` to see per-instance counters. compare them before and after a test. the metadata and media sections count incoming requests, upstream fetches, upstream 429s, and cache activity. media `bytes_served` counts response body bytes written for streams and cached previews. `active_streams` reports occupied upstream slots, and `stream_limit_rejections` counts new upstream fetches refused when all slots are busy. the metadata `response_429` counter also includes responses served during an active cooldown. the upstream metadata counters distinguish login redirects (`upstream_login_required`), timeouts (`upstream_timeout`), other transport errors (`upstream_network_error`), graphql rate limits (`upstream_graphql_rate_limited`), and unexpected status or content (`upstream_unexpected_response`).
