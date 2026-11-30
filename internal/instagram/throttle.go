@@ -46,14 +46,15 @@ type requestThrottle struct {
 	oldest   int
 
 	// Only the request holding active reads or changes nextStart.
-	nextStart        time.Time
-	backoff          time.Duration
-	loginRestricted  bool
-	resumeAt         atomic.Pointer[time.Time]
-	budgetUntil      atomic.Pointer[time.Time]
-	rejectedCooldown atomic.Uint64
-	rejectedQueue    atomic.Uint64
-	rejectedBudget   atomic.Uint64
+	nextStart         time.Time
+	backoff           time.Duration
+	loginRestricted   bool
+	consecutiveLimits atomic.Uint64
+	resumeAt          atomic.Pointer[time.Time]
+	budgetUntil       atomic.Pointer[time.Time]
+	rejectedCooldown  atomic.Uint64
+	rejectedQueue     atomic.Uint64
+	rejectedBudget    atomic.Uint64
 }
 
 func newRequestThrottle(limits ThrottleConfig) *requestThrottle {
@@ -180,10 +181,11 @@ func (t *requestThrottle) acquire(ctx context.Context) (func(), error) {
 }
 
 func (t *requestThrottle) pause(header string) error {
+	t.consecutiveLimits.Add(1)
 	now := t.now()
 	resumeAt, valid := retry.AfterDeadline(now, header)
 	if valid {
-		t.resetBackoff()
+		t.backoff = 0
 	} else {
 		switch {
 		case t.backoff == 0:
@@ -208,7 +210,10 @@ func (t *requestThrottle) observeLogin(required bool) {
 	t.loginRestricted = required
 }
 
-func (t *requestThrottle) resetBackoff() { t.backoff = 0 }
+func (t *requestThrottle) resetBackoff() {
+	t.backoff = 0
+	t.consecutiveLimits.Store(0)
+}
 
 func (t *requestThrottle) cooldown(now time.Time) *RateLimitError {
 	if resumeAt := t.resumeAt.Load(); resumeAt != nil && now.Before(*resumeAt) {

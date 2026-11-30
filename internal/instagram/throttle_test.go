@@ -209,3 +209,16 @@ func TestBudgetMetricsTrackRollingExpiry(t *testing.T) {
 		t.Fatalf("used after expiry = %d, want 1", got)
 	}
 }
+
+func TestConsecutiveRateLimitsIncludeRetryAfter(t *testing.T) {
+	p := NewHTTPProvider(&http.Client{}, "")
+	p.throttle.pause("")
+	p.throttle.pause("30")
+	if got := p.Stats().ConsecutiveRateLimits; got != 2 {
+		t.Fatalf("streak = %d, want 2", got)
+	}
+	p.throttle.resetBackoff()
+	if got := p.Stats().ConsecutiveRateLimits; got != 0 {
+		t.Fatalf("reset streak = %d, want 0", got)
+	}
+}

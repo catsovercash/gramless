@@ -40,9 +40,10 @@ type HTTPProvider struct {
 }
 
 type FetchStats struct {
-	BudgetResetAt   *time.Time `json:"budget_reset_at"`
-	BudgetRemaining int        `json:"budget_remaining"`
-	BudgetUsed      int        `json:"budget_used"`
+	ConsecutiveRateLimits uint64     `json:"consecutive_rate_limits"`
+	BudgetResetAt         *time.Time `json:"budget_reset_at"`
+	BudgetRemaining       int        `json:"budget_remaining"`
+	BudgetUsed            int        `json:"budget_used"`
 	telemetry.ResponseTiming
 	ThrottleRejections         ThrottleRejections `json:"throttle_rejections"`
 	RateLimitEvents            RateLimitEvents    `json:"rate_limit_events_by_operation"`
@@ -62,10 +63,11 @@ type FetchStats struct {
 
 func (h *HTTPProvider) Stats() FetchStats {
 	stats := FetchStats{
-		ThrottleRejections: h.throttle.rejectionStats(),
-		ResponseTiming:     h.latency.Snapshot(),
-		RateLimitEvents:    h.rateLimitEvents.snapshot(),
-		QueueOccupancy:     len(h.throttle.pending), QueueCapacity: cap(h.throttle.pending),
+		ConsecutiveRateLimits: h.throttle.consecutiveLimits.Load(),
+		ThrottleRejections:    h.throttle.rejectionStats(),
+		ResponseTiming:        h.latency.Snapshot(),
+		RateLimitEvents:       h.rateLimitEvents.snapshot(),
+		QueueOccupancy:        len(h.throttle.pending), QueueCapacity: cap(h.throttle.pending),
 		UpstreamRequests: h.requests.Load(), UpstreamRateLimited: h.limited.Load(),
 		UpstreamGraphQLRateLimited: h.graphqlLimited.Load(), UpstreamLoginRequired: h.login.Load(), UpstreamTimeout: h.timeouts.Load(),
 		UpstreamNetworkError: h.network.Load(), UpstreamUnexpectedResponse: h.unexpected.Load(),
@@ -333,6 +335,7 @@ func (h *HTTPProvider) fetch(req *http.Request) ([]byte, http.Header, error) {
 		return nil, nil, h.throttle.pause(resp.Header.Get("Retry-After"))
 	default:
 		if isRedirect(resp.StatusCode) && loginRedirect(req, resp) {
+			h.throttle.resetBackoff()
 			loginRequired = true
 			return nil, nil, h.upstreamFailure(ErrLoginRequired)
 		}
