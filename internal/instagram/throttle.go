@@ -16,22 +16,58 @@ const (
 	defaultCooldown = time.Minute
 )
 
+// ThrottleConfig controls outbound metadata requests. Zero values select defaults.
+type ThrottleConfig struct {
+	Budget int
+	Window time.Duration
+}
+
 type requestThrottle struct {
 	pending chan struct{}
 	active  chan struct{}
 	now     func() time.Time
+
+	// Round trips run under active, including canonical redirects.
+	budget ThrottleConfig
+	starts []time.Time
+	oldest int
 
 	// Only the request holding active reads or changes nextStart.
 	nextStart time.Time
 	resumeAt  atomic.Pointer[time.Time]
 }
 
-func newRequestThrottle() *requestThrottle {
+func newRequestThrottle(config ...ThrottleConfig) *requestThrottle {
+	var limits ThrottleConfig
+	if len(config) > 0 {
+		limits = config[0]
+	}
+	if limits.Budget <= 0 {
+		limits.Budget = 300
+	}
+	if limits.Window <= 0 {
+		limits.Window = 15 * time.Minute
+	}
 	return &requestThrottle{
 		pending: make(chan struct{}, requestQueue),
 		active:  make(chan struct{}, 1),
 		now:     time.Now,
+		budget:  limits,
 	}
+}
+
+func (t *requestThrottle) charge(now time.Time) error {
+	if len(t.starts) < t.budget.Budget {
+		t.starts = append(t.starts, now)
+		return nil
+	}
+	retryAt := t.starts[t.oldest].Add(t.budget.Window)
+	if now.Before(retryAt) {
+		return &RateLimitError{RetryAt: retryAt}
+	}
+	t.starts[t.oldest] = now
+	t.oldest = (t.oldest + 1) % len(t.starts)
+	return nil
 }
 
 func (t *requestThrottle) acquire(ctx context.Context) (func(), error) {

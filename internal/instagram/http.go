@@ -70,6 +70,10 @@ func (h *HTTPProvider) requestFailure(ctx context.Context, err error) error {
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return ctx.Err()
 	}
+	var limited *RateLimitError
+	if errors.As(err, &limited) {
+		return limited
+	}
 	if errors.Is(err, ErrUnexpectedResponse) {
 		return h.upstreamFailure(ErrUnexpectedResponse)
 	}
@@ -86,6 +90,12 @@ type observedTransport struct {
 }
 
 func (t observedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if err := req.Context().Err(); err != nil {
+		return nil, err
+	}
+	if err := t.provider.throttle.charge(t.provider.throttle.now()); err != nil {
+		return nil, err
+	}
 	t.provider.requests.Add(1)
 	resp, err := t.transport.RoundTrip(req)
 	if err == nil && resp != nil {
@@ -109,6 +119,10 @@ var _ Provider = (*HTTPProvider)(nil)
 var _ ProfilePostsProvider = (*HTTPProvider)(nil)
 
 func NewHTTPProvider(client *http.Client, userAgent string) *HTTPProvider {
+	return NewHTTPProviderWithThrottle(client, userAgent, ThrottleConfig{})
+}
+
+func NewHTTPProviderWithThrottle(client *http.Client, userAgent string, limits ThrottleConfig) *HTTPProvider {
 	c := *client
 	c.Jar = nil
 	if c.Timeout == 0 {
@@ -134,7 +148,7 @@ func NewHTTPProvider(client *http.Client, userAgent string) *HTTPProvider {
 	h := &HTTPProvider{
 		userAgent: userAgent,
 		bootstrap: cache.New[anonymousTokens](5*time.Minute, 1),
-		throttle:  newRequestThrottle(),
+		throttle:  newRequestThrottle(limits),
 	}
 	if c.Transport == nil {
 		c.Transport = http.DefaultTransport

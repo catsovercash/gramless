@@ -12,6 +12,8 @@ the docker compose service publishes port 8080 on the host’s loopback interfac
 | `CACHE_POST_TTL` | `8m` | fresh lifetime for individual posts |
 | `CACHE_STALE_TTL` | `2m` | maximum time to serve a previously successful lookup after its fresh lifetime when a refresh fails temporarily. set to `0s` to disable. |
 | `CACHE_TTL` | unset | legacy fallback for any unset profile, grid, or post ttl |
+| `INSTAGRAM_REQUEST_BUDGET` | `300` | maximum outbound metadata requests per rolling window, including redirects |
+| `INSTAGRAM_BUDGET_WINDOW` | `15m` | duration of the rolling metadata request window |
 | `USER_AGENT` | desktop browser user agent | optional override for instagram metadata requests |
 | `MEDIA_MAX_STREAMS` | `16` | concurrent upstream media requests per instance |
 | `MEDIA_MAX_TRANSFER_BYTES` | `67108864` (64 mib) | maximum body bytes per upstream media response |

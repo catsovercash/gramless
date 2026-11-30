@@ -71,7 +71,10 @@ func main() {
 		}
 		transport.Proxy = http.ProxyURL(endpoint)
 	}
-	provider := instagram.NewHTTPProvider(&http.Client{Transport: transport}, os.Getenv("USER_AGENT"))
+	provider := instagram.NewHTTPProviderWithThrottle(&http.Client{Transport: transport}, os.Getenv("USER_AGENT"), instagram.ThrottleConfig{
+		Budget: int(positiveIntEnv("INSTAGRAM_REQUEST_BUDGET", strconv.IntSize)),
+		Window: durationEnv("INSTAGRAM_BUDGET_WINDOW", 15*time.Minute, time.Millisecond),
+	})
 	media := proxy.NewWithLimits(proxy.Limits{
 		ConcurrentStreams: int(positiveIntEnv("MEDIA_MAX_STREAMS", strconv.IntSize)),
 		MaxTransferBytes:  positiveIntEnv("MEDIA_MAX_TRANSFER_BYTES", 64),
