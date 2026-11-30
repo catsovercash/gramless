@@ -338,3 +338,36 @@ func TestPlaybackReferenceExpiresAtEarlierDeadline(t *testing.T) {
 		t.Fatalf("expired story media returned HTTP %d", w.Code)
 	}
 }
+
+func TestRepeatedCDNRateLimitsPauseNewMediaFetches(t *testing.T) {
+	now := time.Unix(1000, 0)
+	calls := 0
+	h := newHandler(transportFunc(func(*http.Request) (*http.Response, error) {
+		calls++
+		if calls <= 2 {
+			return &http.Response{StatusCode: http.StatusTooManyRequests, Body: http.NoBody,
+				Header: http.Header{"Retry-After": {"90"}}}, nil
+		}
+		return &http.Response{StatusCode: http.StatusOK, ContentLength: 3,
+			Header: http.Header{"Content-Type": {"image/jpeg"}}, Body: io.NopCloser(strings.NewReader("img"))}, nil
+	}))
+	h.now = func() time.Time { return now }
+	serve := func() *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, h.Reference("https://a.fbcdn.net/media.jpg", false), nil))
+		return w
+	}
+	for i := 0; i < 2; i++ {
+		if w := serve(); w.Code != http.StatusTooManyRequests {
+			t.Fatalf("upstream rate limit returned %d", w.Code)
+		}
+	}
+	now = now.Add(10 * time.Second)
+	if w := serve(); w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "80" || calls != 2 {
+		t.Fatalf("cooldown response = %d %v after %d upstream calls", w.Code, w.Header(), calls)
+	}
+	now = now.Add(80 * time.Second)
+	if w := serve(); w.Code != http.StatusOK || calls != 3 {
+		t.Fatalf("expired cooldown response = %d after %d upstream calls", w.Code, calls)
+	}
+}

@@ -40,6 +40,8 @@ on an instagram 429 or a recognized graphql rate-limit response, new metadata fe
 
 two consecutive login-required responses also pause new metadata lookups for the configured base cooldown. further login-required responses extend protection at the next lookup after a pause. the triggering lookup still reports the sign-in requirement.
 
+two consecutive CDN 429 responses pause new media fetches separately from metadata lookups. the second response’s usable `Retry-After` determines the pause, with a one-minute fallback. cached previews remain available.
+
 avatars and grid thumbnails can share a cdn fetch and stay in memory for up to two minutes, subject to the upstream freshness headers. the cache holds up to 128 images of 256 kib each with a known content length. grid tiles use smaller source variants when supplied. video, range requests, and full-size post media stream through the proxy.
 
 the media proxy accepts encrypted references issued when gramless renders provider media. links expire after 20 minutes or when the instance restarts. reload the page to get fresh links. reverse proxy request logs should omit query strings.

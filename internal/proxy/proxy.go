@@ -11,10 +11,12 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"gramless/internal/cache"
+	"gramless/internal/retry"
 	"gramless/internal/telemetry"
 )
 
@@ -25,7 +27,12 @@ var (
 	unsatisfiedRange = regexp.MustCompile(`^bytes \*/[0-9]{1,19}$`)
 )
 
+const mediaCooldown = time.Minute
+
 type Handler struct {
+	cdnMu                 sync.Mutex
+	cdnPreviousLimit      bool
+	cdnResumeAt           time.Time
 	client                *http.Client
 	references            cipher.AEAD
 	now                   func() time.Time
@@ -227,11 +234,15 @@ type mediaFailure struct {
 	status       int
 	message      string
 	contentRange string
+	retryAfter   string
 }
 
 func (f mediaFailure) serve(w http.ResponseWriter) {
 	if f.status == http.StatusServiceUnavailable {
 		w.Header().Set("Retry-After", "2")
+	}
+	if f.retryAfter != "" {
+		w.Header().Set("Retry-After", f.retryAfter)
 	}
 	if f.contentRange != "" {
 		w.Header().Set("Content-Range", f.contentRange)
@@ -263,7 +274,52 @@ func (b mediaBody) Close() error {
 	return b.ReadCloser.Close()
 }
 
+func (h *Handler) mediaCooldownFailure() mediaFailure {
+	h.cdnMu.Lock()
+	defer h.cdnMu.Unlock()
+	return mediaCooldownResponse(h.cdnResumeAt.Sub(h.now()))
+}
+
+func mediaCooldownResponse(remaining time.Duration) mediaFailure {
+	if remaining <= 0 {
+		return mediaFailure{}
+	}
+	seconds := remaining / time.Second
+	if remaining%time.Second != 0 {
+		seconds++
+	}
+	return mediaFailure{status: http.StatusTooManyRequests, message: "instagram media is temporarily rate limited.",
+		retryAfter: strconv.FormatInt(int64(seconds), 10)}
+}
+
+func (h *Handler) observeCDNResponse(resp *http.Response) mediaFailure {
+	h.cdnMu.Lock()
+	defer h.cdnMu.Unlock()
+	if resp.StatusCode != http.StatusTooManyRequests {
+		h.cdnPreviousLimit = false
+		return mediaFailure{}
+	}
+	now := h.now()
+	deadline, valid := retry.AfterDeadline(now, resp.Header.Get("Retry-After"))
+	if h.cdnPreviousLimit {
+		if !valid || !deadline.After(now) {
+			deadline = now.Add(mediaCooldown)
+		}
+		if deadline.After(h.cdnResumeAt) {
+			h.cdnResumeAt = deadline
+		}
+	}
+	h.cdnPreviousLimit = true
+	if h.cdnResumeAt.After(deadline) {
+		deadline = h.cdnResumeAt
+	}
+	return mediaCooldownResponse(deadline.Sub(now))
+}
+
 func (h *Handler) fetchMedia(req *http.Request) (*http.Response, mediaFailure) {
+	if failure := h.mediaCooldownFailure(); failure.status != 0 {
+		return nil, failure
+	}
 	select {
 	case h.streams <- struct{}{}:
 	default:
@@ -277,6 +333,10 @@ func (h *Handler) fetchMedia(req *http.Request) (*http.Response, mediaFailure) {
 		return nil, mediaFailure{status: http.StatusBadGateway, message: "media unavailable."}
 	}
 	resp.Body = mediaBody{ReadCloser: resp.Body, release: release}
+	if failure := h.observeCDNResponse(resp); failure.status != 0 {
+		resp.Body.Close()
+		return nil, failure
+	}
 	if failure := h.validateMedia(req, resp); failure.status != 0 {
 		resp.Body.Close()
 		return nil, failure

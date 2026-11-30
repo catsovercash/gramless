@@ -2,12 +2,10 @@ package instagram
 
 import (
 	"context"
-	"math"
-	"net/http"
-	"strconv"
-	"strings"
 	"sync/atomic"
 	"time"
+
+	"gramless/internal/retry"
 )
 
 const (
@@ -163,7 +161,7 @@ func (t *requestThrottle) acquire(ctx context.Context) (func(), error) {
 
 func (t *requestThrottle) pause(header string) error {
 	now := t.now()
-	resumeAt, valid := retryAfterDeadline(now, header)
+	resumeAt, valid := retry.AfterDeadline(now, header)
 	if valid {
 		t.resetBackoff()
 	} else {
@@ -207,19 +205,4 @@ type ThrottleRejections struct {
 
 func (t *requestThrottle) rejectionStats() ThrottleRejections {
 	return ThrottleRejections{Cooldown: t.rejectedCooldown.Load(), QueueFull: t.rejectedQueue.Load(), Budget: t.rejectedBudget.Load()}
-}
-
-func retryAfterDeadline(now time.Time, header string) (time.Time, bool) {
-	header = strings.TrimSpace(header)
-	if seconds, err := strconv.ParseInt(header, 10, 64); err == nil &&
-		seconds >= 0 && seconds <= math.MaxInt64/int64(time.Second) {
-		return now.Add(time.Duration(seconds) * time.Second), true
-	}
-	if date, err := http.ParseTime(header); err == nil {
-		if date.Before(now) {
-			return now, true
-		}
-		return date, true
-	}
-	return time.Time{}, false
 }

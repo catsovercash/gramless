@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"gramless/internal/retry"
 )
 
 type transportFunc func(*http.Request) (*http.Response, error)
@@ -58,7 +60,7 @@ func TestRetryAfterDeadline(t *testing.T) {
 		"12": 12 * time.Second,
 		now.Add(5 * time.Minute).Format(http.TimeFormat): 5 * time.Minute,
 	} {
-		if got, valid := retryAfterDeadline(now, header); !valid || !got.Equal(now.Add(delay)) {
+		if got, valid := retry.AfterDeadline(now, header); !valid || !got.Equal(now.Add(delay)) {
 			t.Errorf("Retry-After %q = %v, want %v", header, got, now.Add(delay))
 		}
 	}
