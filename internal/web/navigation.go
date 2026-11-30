@@ -28,10 +28,10 @@ func paginateHighlights(items []instagram.HighlightPreview, username, cursor str
 	start := (number - 1) * highlightsPerPage
 	page := highlightsPage{Items: items[start:min(start+highlightsPerPage, len(items))], Number: number}
 	if number > 1 {
-		page.PreviousURL = profilePageURL(username, cursor, number-1, "highlights")
+		page.PreviousURL = profilePageURL(username, cursor, number-1, "")
 	}
 	if number < last {
-		page.NextURL = profilePageURL(username, cursor, number+1, "highlights")
+		page.NextURL = profilePageURL(username, cursor, number+1, "")
 	}
 	return page
 }

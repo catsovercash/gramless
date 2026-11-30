@@ -650,13 +650,13 @@ func TestHighlightPagesKeepPostCursorAndViewerReturn(t *testing.T) {
 		t.Fatalf("unexpected first highlight page: %d %s", w.Code, body)
 	}
 	highlightsPath := postsPath + "&highlights=2"
-	if !strings.Contains(body, `href="`+html.EscapeString(highlightsPath)+`#highlights"`) {
-		t.Fatal("next highlights link lost the post cursor")
+	if !strings.Contains(body, `href="`+html.EscapeString(highlightsPath)+`" aria-label="next highlights"`) {
+		t.Fatal("next highlights link should keep the post cursor without a scroll target")
 	}
 	w = testRequest(h, highlightsPath)
 	body = w.Body.String()
 	if w.Code != http.StatusOK || strings.Count(body, `id="highlight-`) != 2 || !strings.Contains(body, `id="post-OlderPost12"`) ||
-		!strings.Contains(body, `href="`+postsPath+`#highlights" aria-label="previous highlights"`) {
+		!strings.Contains(body, `href="`+postsPath+`" aria-label="previous highlights"`) {
 		t.Fatalf("unexpected second highlight page: %d %s", w.Code, body)
 	}
 	if nextPosts := olderPostsLink(t, w); !strings.HasSuffix(nextPosts, "&highlights=2") {

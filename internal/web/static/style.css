@@ -83,12 +83,12 @@ main.shell { padding-block: clamp(1.5rem, 5vw, 3rem); }
 .highlights { margin-bottom: 1.5rem; }
 .highlights-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: .75rem; }
 .highlights-heading h2 { margin: 0; }
-.highlights ul { display: grid; grid-template-columns: repeat(6, minmax(0, 6rem)); gap: clamp(.5rem, 2vw, 1rem); margin: 0; padding: 0; list-style: none; }
-.highlights li { min-width: 0; text-align: center; }
+.highlights ul { display: flex; flex-wrap: wrap; gap: clamp(.5rem, 2vw, 1rem); margin: 0; padding: 0; list-style: none; }
+.highlights li { flex: 1 0 14%; min-width: 0; text-align: center; }
 .highlights li a { display: grid; justify-items: center; gap: .35rem; font-size: .8rem; overflow-wrap: anywhere; text-decoration: none; }
-.highlights img { width: 4rem; aspect-ratio: 1; border: 1px solid var(--border); border-radius: 50%; object-fit: cover; background: var(--surface); }
+.highlights img { width: 4rem; max-width: 100%; aspect-ratio: 1; border: 1px solid var(--border); border-radius: 50%; object-fit: cover; background: var(--surface); }
 @media (max-width: 31rem) {
-  .highlights ul { grid-template-columns: repeat(3, minmax(0, 6rem)); }
+  .highlights li { flex-basis: 30%; }
 }
 
 .grid { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(.25rem, 1.2vw, .75rem); }
