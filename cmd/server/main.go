@@ -46,6 +46,7 @@ func metadataCachePolicy() web.CachePolicy {
 		profile, latest, grid, post = legacy, legacy, legacy, legacy
 	}
 	return web.CachePolicy{
+		MetricsToken:   os.Getenv("METRICS_TOKEN"),
 		TrustedProxies: trustedProxies(),
 		ClientLimits:   web.ClientLimits{Requests: int(positiveIntEnv("CLIENT_REQUESTS_PER_MINUTE", strconv.IntSize)), Concurrency: int(positiveIntEnv("CLIENT_MAX_CONCURRENT_REQUESTS", strconv.IntSize))},
 		ProfileTTL:     durationEnv("CACHE_PROFILE_TTL", profile, time.Nanosecond),

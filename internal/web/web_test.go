@@ -932,3 +932,20 @@ func TestPrivateProfileInvalidatesRelatedCachedContent(t *testing.T) {
 		t.Fatal("private profile did not evict exactly its related content")
 	}
 }
+
+func TestMetricsBearerToken(t *testing.T) {
+	policy := testCachePolicy
+	policy.MetricsToken = "scraper-secret"
+	h := New(&fixtureProvider{}, proxy.New(), policy)
+	for header, status := range map[string]int{
+		"": 404, "Bearer wrong": 404, "Basic scraper-secret": 404, "Bearer scraper-secret": 200,
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/-/metrics?token=scraper-secret", nil)
+		req.Header.Set("Authorization", header)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != status {
+			t.Fatalf("authorization case returned %d, want %d", w.Code, status)
+		}
+	}
+}

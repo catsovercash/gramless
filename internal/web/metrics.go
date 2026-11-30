@@ -1,14 +1,42 @@
 package web
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"time"
 
 	"gramless/internal/cache"
 	"gramless/internal/instagram"
 	"gramless/internal/proxy"
 )
+
+type metricsAuth struct {
+	required bool
+	digest   [sha256.Size]byte
+}
+
+func newMetricsAuth(token string) metricsAuth {
+	return metricsAuth{required: token != "", digest: sha256.Sum256([]byte(token))}
+}
+
+func (auth metricsAuth) allows(r *http.Request) bool {
+	if !auth.required {
+		return true
+	}
+	headers := r.Header.Values("Authorization")
+	if len(headers) != 1 {
+		return false
+	}
+	scheme, token, found := strings.Cut(headers[0], " ")
+	if !found || !strings.EqualFold(scheme, "Bearer") {
+		return false
+	}
+	digest := sha256.Sum256([]byte(token))
+	return subtle.ConstantTimeCompare(auth.digest[:], digest[:]) == 1
+}
 
 type metadataMetrics struct {
 	IncomingRequests        uint64 `json:"incoming_requests"`

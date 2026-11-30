@@ -107,6 +107,7 @@ type reelView struct {
 }
 
 type CachePolicy struct {
+	MetricsToken   string
 	ClientLimits   ClientLimits
 	ProfileTTL     time.Duration
 	LatestTTL      time.Duration
@@ -157,7 +158,12 @@ func New(provider instagram.Provider, media *proxy.Handler, policy CachePolicy) 
 	mux.HandleFunc("GET /p/{shortcode}", s.limitClient(s.post))
 	mux.HandleFunc("GET /stories/highlights/{id}", s.limitClient(s.highlight))
 	mux.Handle("GET /proxy", media)
+	metricsAuth := newMetricsAuth(policy.MetricsToken)
 	mux.HandleFunc("GET /-/metrics", func(w http.ResponseWriter, r *http.Request) {
+		if !metricsAuth.allows(r) {
+			http.NotFound(w, r)
+			return
+		}
 		s.serveMetrics(w, media)
 	})
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) {
