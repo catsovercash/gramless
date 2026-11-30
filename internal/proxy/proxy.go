@@ -363,7 +363,9 @@ func (h *Handler) validateMedia(req *http.Request, resp *http.Response) mediaFai
 			contentRange = ""
 		}
 		return mediaFailure{status: resp.StatusCode, message: "range unavailable.", contentRange: contentRange}
-	case http.StatusNotFound, http.StatusGone, http.StatusTooManyRequests:
+	case http.StatusForbidden, http.StatusNotFound, http.StatusGone:
+		return mediaFailure{status: http.StatusGone, message: "instagram media expired or was removed. reopen the original post or highlight later for a fresh link."}
+	case http.StatusTooManyRequests:
 		return mediaFailure{status: resp.StatusCode, message: "media unavailable."}
 	default:
 		return mediaFailure{status: http.StatusBadGateway, message: "media unavailable."}

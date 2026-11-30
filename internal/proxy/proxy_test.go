@@ -371,3 +371,16 @@ func TestRepeatedCDNRateLimitsPauseNewMediaFetches(t *testing.T) {
 		t.Fatalf("expired cooldown response = %d after %d upstream calls", w.Code, calls)
 	}
 }
+
+func TestUnavailableCDNMediaReturnsRefreshGuidance(t *testing.T) {
+	for _, status := range []int{403, 404, 410} {
+		h := newHandler(transportFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader("upstream details"))}, nil
+		}))
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", h.Reference("https://a.fbcdn.net/expired.jpg", false), nil))
+		if w.Code != 410 || !strings.Contains(w.Body.String(), "fresh link") || strings.Contains(w.Body.String(), "upstream details") {
+			t.Fatalf("CDN %d: got %d %q", status, w.Code, w.Body.String())
+		}
+	}
+}
