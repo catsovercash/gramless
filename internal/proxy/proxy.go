@@ -302,7 +302,9 @@ func (h *Handler) observeCDNResponse(resp *http.Response) mediaFailure {
 	now := h.now()
 	deadline, valid := retry.AfterDeadline(now, resp.Header.Get("Retry-After"))
 	if h.cdnPreviousLimit {
-		if !valid || !deadline.After(now) {
+		if !valid {
+			deadline = now.Add(retry.WithJitter(mediaCooldown, mediaCooldown+2*time.Second))
+		} else if !deadline.After(now) {
 			deadline = now.Add(mediaCooldown)
 		}
 		if deadline.After(h.cdnResumeAt) {

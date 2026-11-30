@@ -173,7 +173,7 @@ func (t *requestThrottle) pause(header string) error {
 		default:
 			t.backoff *= 2
 		}
-		resumeAt = now.Add(t.backoff)
+		resumeAt = now.Add(retry.WithJitter(t.backoff, t.config.MaxCooldown))
 	}
 	t.resumeAt.Store(&resumeAt)
 	return &RateLimitError{RetryAt: resumeAt}
@@ -182,7 +182,7 @@ func (t *requestThrottle) pause(header string) error {
 // observeLogin runs under active. Two consecutive login responses start a pause.
 func (t *requestThrottle) observeLogin(required bool) {
 	if required && t.loginRestricted {
-		resumeAt := t.now().Add(t.config.BaseCooldown)
+		resumeAt := t.now().Add(retry.WithJitter(t.config.BaseCooldown, t.config.MaxCooldown))
 		t.resumeAt.Store(&resumeAt)
 	}
 	t.loginRestricted = required

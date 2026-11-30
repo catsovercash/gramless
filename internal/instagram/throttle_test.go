@@ -40,10 +40,17 @@ func TestFallbackCooldownDoublesAndResets(t *testing.T) {
 	check := func(header string, want time.Duration) {
 		t.Helper()
 		var limit *RateLimitError
-		if err := gate.pause(header); !errors.As(err, &limit) || !limit.RetryAt.Equal(now.Add(want)) {
-			t.Fatalf("pause(%q) = %v, want %s", header, err, want)
+		if err := gate.pause(header); !errors.As(err, &limit) {
+			t.Fatalf("pause(%q) = %v", header, err)
 		}
-		now = now.Add(want)
+		ceiling := want
+		if header != "21" {
+			ceiling = min(want+2*time.Second, gate.config.MaxCooldown)
+		}
+		if delay := limit.RetryAt.Sub(now); delay < want || delay > ceiling {
+			t.Fatalf("pause(%q) = %s, want between %s and %s", header, delay, want, ceiling)
+		}
+		now = limit.RetryAt
 	}
 	for _, minutes := range []time.Duration{1, 2, 4, 8, 15, 15} {
 		check("invalid", minutes*time.Minute)
@@ -72,10 +79,14 @@ func TestThrottleUsesConfiguredIntervalQueueAndCooldown(t *testing.T) {
 	}
 	for _, want := range []time.Duration{config.BaseCooldown, config.MaxCooldown} {
 		var limit *RateLimitError
-		if err := gate.pause(""); !errors.As(err, &limit) || !limit.RetryAt.Equal(now.Add(want)) {
-			t.Fatalf("configured cooldown returned %v, want %s", err, want)
+		if err := gate.pause(""); !errors.As(err, &limit) {
+			t.Fatalf("configured cooldown returned %v", err)
 		}
-		now = now.Add(want)
+		ceiling := min(want+want/10, config.MaxCooldown)
+		if delay := limit.RetryAt.Sub(now); delay < want || delay > ceiling {
+			t.Fatalf("configured cooldown = %s, want between %s and %s", delay, want, ceiling)
+		}
+		now = limit.RetryAt
 	}
 }
 
@@ -156,4 +167,17 @@ func TestExhaustedBudgetRejectsBeforeQueueAdmission(t *testing.T) {
 		t.Fatalf("budget should have recovered: %v", err)
 	}
 	release()
+}
+
+func TestLocallyComputedCooldownHasJitter(t *testing.T) {
+	gate := newRequestThrottle(ThrottleConfig{})
+	now := time.Unix(1000, 0)
+	gate.now = func() time.Time { return now }
+	var limit *RateLimitError
+	if err := gate.pause(""); !errors.As(err, &limit) {
+		t.Fatalf("pause returned %v", err)
+	}
+	if delay := limit.RetryAt.Sub(now); delay <= time.Minute || delay > time.Minute+2*time.Second {
+		t.Fatalf("fallback delay = %s, want base plus at most two seconds", delay)
+	}
 }
