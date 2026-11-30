@@ -86,10 +86,10 @@
     {{else}}<p class="muted">no public posts are available.</p>{{end}}
     {{if or $.PreviousPageURL $.NextPageURL}}
     <nav class="post-pages" aria-label="profile pages">
-      {{if $.PreviousPageURL}}<a rel="prev" href="{{$.PreviousPageURL}}" aria-label="previous page">&lt;</a>
-      {{else}}<button type="button" disabled aria-label="previous page">&lt;</button>{{end}}
-      {{if $.NextPageURL}}<a rel="next" href="{{$.NextPageURL}}" aria-label="next page">&gt;</a>
-      {{else}}<button type="button" disabled aria-label="next page">&gt;</button>{{end}}
+      {{if $.PreviousPageURL}}<a rel="prev" href="{{$.PreviousPageURL}}" aria-label="previous page"><span aria-hidden="true">‹</span></a>
+      {{else}}<button type="button" disabled aria-label="previous page"><span aria-hidden="true">‹</span></button>{{end}}
+      {{if $.NextPageURL}}<a rel="next" href="{{$.NextPageURL}}" aria-label="next page"><span aria-hidden="true">›</span></a>
+      {{else}}<button type="button" disabled aria-label="next page"><span aria-hidden="true">›</span></button>{{end}}
     </nav>
     {{end}}
   </section>

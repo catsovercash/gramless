@@ -419,6 +419,10 @@ func TestOlderPostsLinkLoadsAndCachesOnePage(t *testing.T) {
 		!strings.Contains(first.Body.String(), `rel="next"`) || strings.Contains(first.Body.String(), `rel="prev"`) {
 		t.Fatalf("initial profile: status %d, paging calls %d, body %s", first.Code, provider.pageCalls, first.Body)
 	}
+	if !strings.Contains(first.Body.String(), `aria-label="previous page"><span aria-hidden="true">‹</span>`) ||
+		!strings.Contains(first.Body.String(), `aria-label="next page"><span aria-hidden="true">›</span>`) {
+		t.Fatal("profile pagination should use chevrons with accessible page labels")
+	}
 	olderPath := olderPostsLink(t, first)
 	var lastPath string
 	for _, path := range []string{olderPath, strings.Replace(olderPath, "/sample?", "/SAMPLE?", 1)} {
