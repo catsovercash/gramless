@@ -40,6 +40,7 @@ type HTTPProvider struct {
 }
 
 type FetchStats struct {
+	BudgetUsed int `json:"budget_used"`
 	telemetry.ResponseTiming
 	ThrottleRejections         ThrottleRejections `json:"throttle_rejections"`
 	RateLimitEvents            RateLimitEvents    `json:"rate_limit_events_by_operation"`
@@ -68,6 +69,7 @@ func (h *HTTPProvider) Stats() FetchStats {
 		UpstreamNetworkError: h.network.Load(), UpstreamUnexpectedResponse: h.unexpected.Load(),
 	}
 	now := h.throttle.now()
+	stats.BudgetUsed, _ = h.throttle.budgetSnapshot(now)
 	if limit := h.throttle.cooldown(now); limit != nil {
 		stats.CooldownActive = true
 		stats.CooldownRemainingMS = max(1, limit.RetryAt.Sub(now).Milliseconds())

@@ -2,6 +2,7 @@ package instagram
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -39,9 +40,10 @@ type requestThrottle struct {
 	now     func() time.Time
 
 	// Round trips run under active, including canonical redirects.
-	config ThrottleConfig
-	starts []time.Time
-	oldest int
+	config   ThrottleConfig
+	budgetMu sync.Mutex
+	starts   []time.Time
+	oldest   int
 
 	// Only the request holding active reads or changes nextStart.
 	nextStart        time.Time
@@ -84,6 +86,8 @@ func newRequestThrottle(limits ThrottleConfig) *requestThrottle {
 }
 
 func (t *requestThrottle) charge(now time.Time) error {
+	t.budgetMu.Lock()
+	defer t.budgetMu.Unlock()
 	if err := t.checkBudget(now); err != nil {
 		return err
 	}
@@ -98,6 +102,22 @@ func (t *requestThrottle) charge(now time.Time) error {
 		t.budgetUntil.Store(&retryAt)
 	}
 	return nil
+}
+
+// budgetSnapshot observes the ring without consuming an allowance.
+func (t *requestThrottle) budgetSnapshot(now time.Time) (used int, oldest time.Time) {
+	t.budgetMu.Lock()
+	defer t.budgetMu.Unlock()
+	for offset := range t.starts {
+		start := t.starts[(t.oldest+offset)%len(t.starts)]
+		if now.Before(start.Add(t.config.Window)) {
+			if used == 0 {
+				oldest = start
+			}
+			used++
+		}
+	}
+	return used, oldest
 }
 
 func (t *requestThrottle) checkBudget(now time.Time) error {

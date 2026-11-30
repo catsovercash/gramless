@@ -181,3 +181,21 @@ func TestLocallyComputedCooldownHasJitter(t *testing.T) {
 		t.Fatalf("fallback delay = %s, want base plus at most two seconds", delay)
 	}
 }
+
+func TestBudgetMetricsTrackRollingExpiry(t *testing.T) {
+	p := NewHTTPProviderWithThrottle(&http.Client{}, "", ThrottleConfig{Budget: 2, Window: time.Minute})
+	now := time.Unix(1000, 0)
+	p.throttle.now = func() time.Time { return now }
+	for _, age := range []time.Duration{30 * time.Second, 0} {
+		if err := p.throttle.charge(now.Add(-age)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := p.Stats().BudgetUsed; got != 2 {
+		t.Fatalf("used = %d, want 2", got)
+	}
+	now = now.Add(30 * time.Second)
+	if got := p.Stats().BudgetUsed; got != 1 {
+		t.Fatalf("used after expiry = %d, want 1", got)
+	}
+}
