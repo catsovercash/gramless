@@ -59,7 +59,6 @@ main.shell { padding-block: clamp(1.5rem, 5vw, 3rem); }
 .profile-heading h1 { font-size: clamp(1.5rem, 4vw, 1.85rem); }
 .avatar { width: clamp(4.5rem, 18vw, 6rem); height: auto; aspect-ratio: 1; border-radius: 50%; object-fit: cover; border: 1px solid var(--border); background: var(--surface); }
 .handle { margin-top: .25rem; }
-.profile-story { display: inline-block; margin-top: .35rem; font-size: .85rem; }
 .counts { display: flex; flex-wrap: wrap; gap: .5rem clamp(.75rem, 4vw, 1.5rem); margin: 1rem 0 0; }
 .counts div { display: flex; gap: .35rem; align-items: baseline; }
 .counts dt { color: var(--muted); font-size: .85rem; }
@@ -164,7 +163,7 @@ video + .download-action { inset-block-end: 3rem; }
 }
 .post-pages > a:hover, .download-action:hover, .profile-back:hover { color: #a8bdff; }
 
-.tile[id], .profile-story[id], .highlights a[id], #posts { scroll-margin-top: 1rem; }
+.tile[id], .highlights a[id], #posts { scroll-margin-top: 1rem; }
 .post { max-width: 42rem; margin-inline: auto; }
 .media-viewer { position: relative; }
 .profile-back {

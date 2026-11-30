@@ -31,7 +31,6 @@
       <div>
         <h1 id="profile-title">{{if .DisplayName}}{{.DisplayName}}{{else}}@{{.Username}}{{end}}</h1>
         {{if .DisplayName}}<p class="muted handle">@{{.Username}}</p>{{end}}
-        {{if activeStory .LatestStoryAt}}<a class="profile-story" id="profile-story" href="{{viewerLink (printf "/stories/%s" .Username) .Username $.ProfileAfter}}">view story</a>{{end}}
       </div>
     </div>
     {{if .Bio}}<p class="prose">{{.Bio}}</p>{{end}}

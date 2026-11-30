@@ -48,7 +48,6 @@ type site struct {
 	pageParents *cache.Cache[string]
 	posts       *cache.Cache[postView]
 	highlights  *cache.Cache[reelView]
-	stories     *cache.Cache[reelView]
 	cursorKey   [32]byte
 	cachePolicy CachePolicy
 	stalePolicy cache.StalePolicy
@@ -108,7 +107,6 @@ func New(provider instagram.Provider, media *proxy.Handler, policy CachePolicy) 
 			"iconURL":       func() string { return iconURL },
 			"viewerLink":    profileViewerLink,
 			"mediaURL":      media.ReferenceUntil,
-			"activeStory":   func(timestamp time.Time) bool { return instagram.ActiveStory(timestamp, time.Now()) },
 			"previewURL":    func(raw string) string { return media.Reference(raw, true) },
 			"downloadURL":   media.DownloadReference,
 			"count":         formatCount,
@@ -122,7 +120,6 @@ func New(provider instagram.Provider, media *proxy.Handler, policy CachePolicy) 
 		pageParents: cache.New[string](time.Hour, 2048),
 		posts:       cache.New[postView](policy.PostTTL, 512),
 		highlights:  cache.New[reelView](policy.PostTTL, 128),
-		stories:     cache.New[reelView](time.Minute, 128),
 		cursorKey:   newCursorKey(),
 		cachePolicy: policy,
 		stalePolicy: cache.StalePolicy{
@@ -134,7 +131,6 @@ func New(provider instagram.Provider, media *proxy.Handler, policy CachePolicy) 
 	mux.HandleFunc("GET /{username}", s.profile)
 	mux.HandleFunc("GET /p/{shortcode}", s.post)
 	mux.HandleFunc("GET /stories/highlights/{id}", s.highlight)
-	mux.HandleFunc("GET /stories/{username}", s.story)
 	mux.Handle("GET /proxy", media)
 	mux.HandleFunc("GET /-/metrics", func(w http.ResponseWriter, r *http.Request) {
 		s.serveMetrics(w, media)
@@ -300,7 +296,7 @@ func (s *site) highlight(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return reelView{}, err
 		}
-		return newReelView(reel, "highlight", "gramless-highlight-"+id)
+		return newHighlightView(reel, id)
 	})
 	if err != nil {
 		s.writeErrorWithBack(w, err, s.viewerBackURL(r, "", "highlight-"+id))
@@ -312,41 +308,8 @@ func (s *site) highlight(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *site) story(w http.ResponseWriter, r *http.Request) {
-	s.requests.Add(1)
-	username := strings.ToLower(r.PathValue("username"))
-	provider, ok := s.provider.(instagram.StoriesProvider)
-	if !ok || !instagram.ValidUsername(username) {
-		s.writeError(w, instagram.ErrNotFound)
-		return
-	}
-	view, err := s.stories.GetOrLoadFor(r.Context(), username, func(ctx context.Context) (reelView, time.Duration, error) {
-		reel, err := provider.GetStory(ctx, username)
-		if errors.Is(err, instagram.ErrStoryUnavailable) {
-			return reelView{}, missingTTL, err
-		}
-		if err != nil {
-			return reelView{}, 0, err
-		}
-		ttl := min(time.Minute, time.Until(reel.ExpiresAt))
-		if ttl <= 0 {
-			return reelView{}, 0, instagram.ErrStoryUnavailable
-		}
-		view, err := newReelView(reel, "story", "")
-		return view, ttl, err
-	})
-	if err != nil {
-		s.writeErrorWithBack(w, err, s.viewerBackURL(r, username, "profile-story"))
-		return
-	}
-	s.render(w, http.StatusOK, pageData{
-		Title: view.Title, Reel: &view, Gallery: galleryFor(r, view.Media),
-		BackURL: s.viewerBackURL(r, view.Owner, "profile-story"),
-	})
-}
-
-func newReelView(reel instagram.StoryReel, fallback, filename string) (reelView, error) {
-	media := buildMediaViews(reel.Media, filename)
+func newHighlightView(reel instagram.StoryReel, id string) (reelView, error) {
+	media := buildMediaViews(reel.Media, "gramless-highlight-"+id)
 	if len(media) == 0 {
 		return reelView{}, instagram.ErrUpstream
 	}
@@ -355,7 +318,7 @@ func newReelView(reel instagram.StoryReel, fallback, filename string) (reelView,
 	}
 	title := strings.TrimSpace(reel.Title)
 	if title == "" {
-		title = fallback
+		title = "highlight"
 	}
 	return reelView{Title: title, Owner: reel.Owner, Media: media}, nil
 }
@@ -393,8 +356,6 @@ func (s *site) writeErrorWithBack(w http.ResponseWriter, err error, back string)
 
 func (s *site) errorDetails(w http.ResponseWriter, err error) (status int, title, message string) {
 	switch {
-	case errors.Is(err, instagram.ErrStoryUnavailable):
-		return http.StatusNotFound, "story unavailable", "instagram did not make this story available to logged-out visitors."
 	case errors.Is(err, instagram.ErrNotFound):
 		return http.StatusNotFound, "page not found", "this profile or post could not be found."
 	case errors.Is(err, instagram.ErrPrivate):

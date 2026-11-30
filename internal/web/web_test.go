@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -624,47 +625,21 @@ func TestPublicHighlightRendersThroughMediaProxy(t *testing.T) {
 	}
 }
 
-type storiesFixture struct {
-	fixtureProvider
-	timestamp time.Time
-	storyErr  error
-}
-
-func (p *storiesFixture) GetProfile(ctx context.Context, username string) (instagram.Profile, error) {
-	profile, err := p.fixtureProvider.GetProfile(ctx, username)
-	profile.LatestStoryAt = p.timestamp
-	return profile, err
-}
-
-func (p *storiesFixture) GetStory(_ context.Context, username string) (instagram.StoryReel, error) {
-	return instagram.StoryReel{Owner: username, ExpiresAt: p.timestamp.Add(24 * time.Hour),
-		Media: []instagram.Media{{URL: "https://a.cdninstagram.com/story.jpg"}}}, p.storyErr
-}
-
-func TestActiveStoryLinkAndUnavailableState(t *testing.T) {
-	p := &storiesFixture{timestamp: time.Now().Add(-time.Hour), storyErr: instagram.ErrStoryUnavailable}
-	h := New(p, proxy.New(), testCachePolicy)
-	profile := testRequest(h, "/sample")
-	if !strings.Contains(profile.Body.String(), `href="/stories/sample?from=sample">view story</a>`) {
-		t.Fatal("active story is missing its link")
+func TestActiveStoriesAreUnavailable(t *testing.T) {
+	provider := instagram.NewHTTPProvider(&http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/sample/" {
+			t.Errorf("unexpected upstream request for %s", r.URL.Path)
+		}
+		body := `<script type="application/json">{"data":{"xig_user_by_username":{"username":"sample","latest_reel_media":` +
+			strconv.FormatInt(time.Now().Add(-time.Hour).Unix(), 10) + `}}}</script>`
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}, "")
+	h := New(provider, proxy.New(), testCachePolicy)
+	if w := testRequest(h, "/sample"); w.Code != http.StatusOK || strings.Contains(w.Body.String(), "/stories/sample") {
+		t.Fatalf("profile returned %d or linked to active stories", w.Code)
 	}
-	storyPath := viewerLink(t, profile, "/stories/sample?")
-	if w := testRequest(h, storyPath); w.Code != http.StatusNotFound ||
-		!strings.Contains(w.Body.String(), `class="profile-back" href="/sample#profile-story"`) ||
-		!strings.Contains(w.Body.String(), "instagram did not make this story available to logged-out visitors.") {
-		t.Fatalf("unavailable story returned %d: %s", w.Code, w.Body)
-	}
-	p.storyErr = nil
-	h = New(p, proxy.New(), testCachePolicy)
-	if w := testRequest(h, storyPath); w.Code != http.StatusOK ||
-		!strings.Contains(w.Body.String(), `class="profile-back" href="/sample#profile-story"`) ||
-		!strings.Contains(w.Body.String(), `src="/proxy?ref=`) || strings.Contains(w.Body.String(), "download photo") {
-		t.Fatalf("active story returned %d: %s", w.Code, w.Body)
-	}
-	p.timestamp = time.Now().Add(-25 * time.Hour)
-	h = New(p, proxy.New(), testCachePolicy)
-	if w := testRequest(h, "/sample"); strings.Contains(w.Body.String(), "view story") {
-		t.Fatal("profile advertises an expired story")
+	if w := testRequest(h, "/stories/sample"); w.Code != http.StatusNotFound {
+		t.Fatalf("former active story route returned %d", w.Code)
 	}
 }
 

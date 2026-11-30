@@ -10,7 +10,7 @@ a privacy-focused viewer for public instagram profiles and posts. no account, tr
 | --- | --- |
 | <img src="docs/images/profile.png" width="320" alt="illustrated profile preview with a three-column post grid"> | <img src="docs/images/post.png" width="320" alt="illustrated post preview with a carousel arrow and slide counter"> |
 
-enter a username or `@username` for a profile. for a post, enter `p/shortcode` or paste its full instagram link. you can download a photo or video from its post, including individual carousel items. profiles show public highlights and active story links when instagram supplies them. some stories are unavailable to logged-out visitors.
+enter a username or `@username` for a profile. for a post, enter `p/shortcode` or paste its full instagram link. you can download a photo or video from its post, including individual carousel items. profiles show public highlights when instagram supplies them. active stories are unavailable in gramless.
 
 ## run locally
 

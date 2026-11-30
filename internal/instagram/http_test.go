@@ -429,34 +429,3 @@ func TestHighlightReadsExactPublicReel(t *testing.T) {
 		t.Fatalf("highlight = %+v, error %v", highlight, err)
 	}
 }
-
-func TestStoryLoadsOnlyActiveMediaFromRequestedProfile(t *testing.T) {
-	now := time.Now().Truncate(time.Second)
-	media := func(age time.Duration, name string) map[string]any {
-		return map[string]any{"taken_at": now.Add(-age).Unix(), "display_url": "https://a.fbcdn.net/" + name}
-	}
-	nodes := []map[string]any{
-		{"node": map[string]any{"id": "highlight:100", "user": map[string]string{"username": "sample"}, "items": []any{media(time.Hour, "highlight.jpg")}}},
-		{"node": map[string]any{"id": "200", "user": map[string]string{"username": "other"}, "items": []any{media(time.Hour, "other.jpg")}}},
-		{"node": map[string]any{"id": "300", "user": map[string]string{"username": "sample"},
-			"items": []any{media(25*time.Hour, "expired.jpg"), media(time.Hour, "active.jpg")}}},
-	}
-	data, err := json.Marshal(map[string]any{"data": map[string]any{storyConnectionField: map[string]any{"edges": nodes}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	contents := `<script type="application/json">` + string(data) + `</script>`
-	p := NewHTTPProvider(fixtureClient(t, "/stories/sample/", 200, contents), "")
-	reel, err := p.GetStory(context.Background(), "SAMPLE")
-	if err != nil || reel.Owner != "sample" || len(reel.Media) != 1 || reel.Media[0].URL != "https://a.fbcdn.net/active.jpg" ||
-		!reel.ExpiresAt.Equal(now.Add(23*time.Hour)) {
-		t.Fatalf("story = %+v, error %v", reel, err)
-	}
-}
-
-func TestStoryReportsUnavailableFromLoggedOutPageWithNoMedia(t *testing.T) {
-	p := NewHTTPProvider(fixtureClient(t, "/stories/sample/", 200, "<html>Instagram</html>"), "")
-	if _, err := p.GetStory(context.Background(), "sample"); !errors.Is(err, ErrStoryUnavailable) {
-		t.Fatalf("story error = %v, want %v", err, ErrStoryUnavailable)
-	}
-}

@@ -11,7 +11,6 @@ import (
 )
 
 var (
-	ErrStoryUnavailable   = errors.New("Instagram story is unavailable to logged-out visitors")
 	ErrNotFound           = errors.New("Instagram content not found")
 	ErrPrivate            = errors.New("Instagram content is private or restricted")
 	ErrRateLimited        = errors.New("Instagram rate limit reached")
@@ -48,7 +47,6 @@ type Profile struct {
 	PostCount, FollowerCount, FollowingCount *int
 	BioLinks                                 []ProfileLink
 	Highlights                               []HighlightPreview
-	LatestStoryAt                            time.Time
 	Posts                                    []PostPreview
 	PostsUnavailable                         bool
 	NextCursor                               string
@@ -61,10 +59,6 @@ type HighlightsProvider interface {
 
 type HighlightPreview struct {
 	ID, Title, CoverURL string
-}
-
-type StoriesProvider interface {
-	GetStory(context.Context, string) (StoryReel, error)
 }
 
 type StoryReel struct {
