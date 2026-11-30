@@ -211,8 +211,7 @@ main.shell { padding-block: clamp(1.5rem, 5vw, 3rem); }
 .slide-arrow:hover { color: #a8bdff; }
 .slide-prev { inset-inline-start: .65rem; }
 .slide-next { inset-inline-end: .65rem; }
-.slide-count { inset-block-start: .65rem; inset-inline-end: .65rem; padding: .2rem .55rem; border-radius: 1rem; background: #0e0e0edb; font-size: .8rem; font-variant-numeric: tabular-nums; }
-.download-action + .slide-count { inset-inline-end: 3rem; }
+.slide-count { inset-block-start: .65rem; inset-inline-start: .65rem; padding: .2rem .55rem; border-radius: 1rem; background: #0e0e0edb; font-size: .8rem; font-variant-numeric: tabular-nums; }
 
 @supports selector(::scroll-button(right)) {
   .carousel-photos:not(:has(.slide-target:target)) {
