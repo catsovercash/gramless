@@ -165,7 +165,7 @@ func newWebHandler(provider instagram.Provider, media *proxy.Handler, policy Cac
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", s.home)
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /-/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /{username}", s.limitClient(s.profile))

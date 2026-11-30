@@ -960,10 +960,18 @@ func TestHealthEndpointIsPublicAndUpstreamIndependent(t *testing.T) {
 	h := New(provider, proxy.New(), policy)
 	for _, method := range []string{http.MethodGet, http.MethodHead} {
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequest(method, "/healthz", nil))
+		h.ServeHTTP(w, httptest.NewRequest(method, "/-/healthz", nil))
 		if w.Code != http.StatusNoContent || w.Body.Len() != 0 || provider.profileCalls != 0 {
 			t.Fatalf("%s health check returned %d with body %q and %d profile calls", method, w.Code, w.Body.String(), provider.profileCalls)
 		}
+	}
+	provider.err = nil
+	search := testRequest(h, "/?q=healthz")
+	if search.Code != http.StatusSeeOther || search.Header().Get("Location") != "/healthz" {
+		t.Fatalf("healthz search returned %d and %q", search.Code, search.Header().Get("Location"))
+	}
+	if w := testRequest(h, search.Header().Get("Location")); w.Code != http.StatusOK || provider.profileCalls != 1 {
+		t.Fatalf("healthz profile returned %d with %d profile lookups", w.Code, provider.profileCalls)
 	}
 }
 

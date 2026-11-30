@@ -40,3 +40,4 @@ jobs:
             docker logs "$container"
             exit 1
           fi
+          test "$(curl --fail --silent --show-error --output /dev/null --write-out "%{http_code}" "http://$address/-/healthz")" = 204

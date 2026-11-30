@@ -60,7 +60,7 @@ keep gramless bound to loopback so public requests pass through the limits. if a
 
 ## diagnostics
 
-`GET /healthz` and `HEAD /healthz` return HTTP 204 when gramless can serve requests. the endpoint is public and makes no Instagram, CDN, or cache lookups.
+`GET /-/healthz` and `HEAD /-/healthz` return HTTP 204 when gramless can serve requests. the endpoint is public and makes no Instagram, CDN, or cache lookups.
 
 set `METRICS_TOKEN` to a secret to require an `Authorization: Bearer <token>` header on `/-/metrics`. forward that header and use HTTPS when scraping over a network. with an empty token, detailed metrics are public.
 
