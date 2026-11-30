@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"gramless/internal/cache"
+	"gramless/internal/telemetry"
 )
 
 var (
@@ -36,10 +37,12 @@ type Handler struct {
 	upstreamRateLimited   atomic.Uint64
 	bytesServed           atomic.Uint64
 	streamLimitRejections atomic.Uint64
+	latency               telemetry.Latency
 }
 
 // Stats contains aggregate media proxy activity.
 type Stats struct {
+	telemetry.ResponseTiming
 	Requests              uint64      `json:"requests"`
 	UpstreamRequests      uint64      `json:"upstream_requests"`
 	UpstreamRateLimited   uint64      `json:"upstream_429"`
@@ -51,6 +54,7 @@ type Stats struct {
 
 func (h *Handler) Stats() Stats {
 	return Stats{
+		ResponseTiming:        h.latency.Snapshot(),
 		Requests:              h.requests.Load(),
 		UpstreamRequests:      h.upstreamRequests.Load(),
 		UpstreamRateLimited:   h.upstreamRateLimited.Load(),
@@ -122,7 +126,11 @@ type countedTransport struct {
 
 func (t countedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	t.handler.upstreamRequests.Add(1)
+	started := time.Now()
 	resp, err := t.transport.RoundTrip(req)
+	if err == nil && resp != nil {
+		t.handler.latency.Observe(time.Since(started))
+	}
 	if resp != nil && resp.StatusCode == http.StatusTooManyRequests {
 		t.handler.upstreamRateLimited.Add(1)
 	}

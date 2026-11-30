@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"gramless/internal/cache"
+	"gramless/internal/telemetry"
 )
 
 const (
@@ -34,9 +35,11 @@ type HTTPProvider struct {
 	timeouts       atomic.Uint64
 	network        atomic.Uint64
 	unexpected     atomic.Uint64
+	latency        telemetry.Latency
 }
 
 type FetchStats struct {
+	telemetry.ResponseTiming
 	QueueOccupancy             int        `json:"queue_occupancy"`
 	QueueCapacity              int        `json:"queue_capacity"`
 	CooldownActive             bool       `json:"cooldown_active"`
@@ -53,6 +56,7 @@ type FetchStats struct {
 
 func (h *HTTPProvider) Stats() FetchStats {
 	stats := FetchStats{
+		ResponseTiming: h.latency.Snapshot(),
 		QueueOccupancy: len(h.throttle.pending), QueueCapacity: cap(h.throttle.pending),
 		UpstreamRequests: h.requests.Load(), UpstreamRateLimited: h.limited.Load(),
 		UpstreamGraphQLRateLimited: h.graphqlLimited.Load(), UpstreamLoginRequired: h.login.Load(), UpstreamTimeout: h.timeouts.Load(),
@@ -113,8 +117,10 @@ func (t observedTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		return nil, err
 	}
 	t.provider.requests.Add(1)
+	started := time.Now()
 	resp, err := t.transport.RoundTrip(req)
 	if err == nil && resp != nil {
+		t.provider.latency.Observe(time.Since(started))
 		if resp.StatusCode == http.StatusTooManyRequests {
 			t.provider.limited.Add(1)
 		}
