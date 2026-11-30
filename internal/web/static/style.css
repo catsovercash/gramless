@@ -41,6 +41,8 @@ main.shell { padding-block: clamp(1.5rem, 5vw, 3rem); }
 .information { max-width: 42rem; }
 .information h2 { margin-block: 1.25rem .45rem; }
 .information p { margin-top: .65rem; }
+.status-details { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .6rem 1rem; margin-block: 1rem; }
+.status-details dd { margin: 0; overflow-wrap: anywhere; }
 .prose { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .home { display: grid; min-height: 100vh; min-height: 100svh; align-items: center; }

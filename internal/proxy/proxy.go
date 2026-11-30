@@ -2,8 +2,10 @@
 package proxy
 
 import (
+	"context"
 	"crypto/cipher"
 	"crypto/sha256"
+	"errors"
 	"io"
 	"math"
 	"mime"
@@ -31,6 +33,7 @@ var (
 const mediaCooldown = time.Minute
 
 type Handler struct {
+	observations          telemetry.Observations
 	rejectedCDNTargets    atomic.Uint64
 	rejectedCDNRedirects  atomic.Uint64
 	rejectedReferences    atomic.Uint64
@@ -312,6 +315,14 @@ func (b mediaBody) Close() error {
 	return b.ReadCloser.Close()
 }
 
+// Availability describes recent CDN responses without fetching from the CDN.
+func (h *Handler) Availability() telemetry.Availability {
+	if h.mediaCooldownFailure().status != 0 {
+		return telemetry.Limited
+	}
+	return h.observations.Recent(h.now())
+}
+
 func (h *Handler) mediaCooldownFailure() mediaFailure {
 	h.cdnMu.Lock()
 	defer h.cdnMu.Unlock()
@@ -367,10 +378,18 @@ func (h *Handler) fetchMedia(req *http.Request) (*http.Response, mediaFailure) {
 	release := func() { <-h.streams }
 	resp, err := h.client.Do(req)
 	if err != nil {
+		if !errors.Is(req.Context().Err(), context.Canceled) {
+			h.observations.Record(h.now(), telemetry.Failed)
+		}
 		release()
 		return nil, mediaFailure{status: http.StatusBadGateway, message: "gramless could not load this media from instagram. try again later."}
 	}
 	resp.Body = mediaBody{ReadCloser: resp.Body, release: release}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		h.observations.Record(h.now(), telemetry.Limited)
+	} else if resp.StatusCode >= 500 {
+		h.observations.Record(h.now(), telemetry.Failed)
+	}
 	if failure := h.observeCDNResponse(resp); failure.status != 0 {
 		resp.Body.Close()
 		return nil, failure
@@ -379,6 +398,7 @@ func (h *Handler) fetchMedia(req *http.Request) (*http.Response, mediaFailure) {
 		resp.Body.Close()
 		return nil, failure
 	}
+	h.observations.Record(h.now(), telemetry.Responding)
 	return resp, mediaFailure{}
 }
 

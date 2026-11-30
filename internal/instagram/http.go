@@ -24,6 +24,7 @@ const (
 
 // HTTPProvider reads the data that Instagram embeds in its public web pages.
 type HTTPProvider struct {
+	observations    telemetry.Observations
 	client          http.Client
 	userAgent       string
 	bootstrap       *cache.Cache[anonymousTokens]
@@ -92,7 +93,22 @@ func (h *HTTPProvider) Stats() FetchStats {
 	return stats
 }
 
+// Availability describes recent metadata responses without fetching upstream.
+func (h *HTTPProvider) Availability() telemetry.Availability {
+	now := h.throttle.now()
+	recent := h.observations.Recent(now)
+	if h.throttle.cooldown(now) != nil && recent != telemetry.SignInRequired {
+		return telemetry.Limited
+	}
+	return recent
+}
+
 func (h *HTTPProvider) upstreamFailure(reason error) error {
+	if reason == ErrLoginRequired {
+		h.observations.Record(h.throttle.now(), telemetry.SignInRequired)
+	} else {
+		h.observations.Record(h.throttle.now(), telemetry.Failed)
+	}
 	switch reason {
 	case ErrLoginRequired:
 		h.login.Add(1)
@@ -332,10 +348,12 @@ func (h *HTTPProvider) fetch(req *http.Request) ([]byte, http.Header, error) {
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusNotFound, http.StatusGone:
+		h.observations.Record(h.throttle.now(), telemetry.Responding)
 		h.throttle.resetBackoff()
 		return nil, nil, ErrNotFound
 	case http.StatusTooManyRequests:
 		h.rateLimitEvents.record(req.URL.Path)
+		h.observations.Record(h.throttle.now(), telemetry.Limited)
 		return nil, nil, h.throttle.pause(resp.Header.Get("Retry-After"))
 	default:
 		if isRedirect(resp.StatusCode) && loginRedirect(req, resp) {
@@ -360,6 +378,7 @@ func (h *HTTPProvider) fetch(req *http.Request) ([]byte, http.Header, error) {
 		case ErrRateLimited:
 			h.graphqlLimited.Add(1)
 			h.rateLimitEvents.record(req.URL.Path)
+			h.observations.Record(h.throttle.now(), telemetry.Limited)
 			return nil, nil, h.throttle.pause(resp.Header.Get("Retry-After"))
 		case ErrLoginRequired:
 			h.throttle.resetBackoff()
@@ -371,6 +390,7 @@ func (h *HTTPProvider) fetch(req *http.Request) ([]byte, http.Header, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, nil, h.upstreamFailure(ErrUnexpectedResponse)
 	}
+	h.observations.Record(h.throttle.now(), telemetry.Responding)
 	return body, resp.Header, nil
 }
 

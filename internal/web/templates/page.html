@@ -24,7 +24,7 @@
       </div>
       {{if .Message}}<p class="search-error" id="search-error" role="alert">{{.Message}}</p>{{end}}
     </form>
-    <p class="repo-link"><a href="https://github.com/catsovercash/gramless">github</a> · <a href="/-/about">about &amp; privacy</a></p>
+    <p class="repo-link"><a href="https://github.com/catsovercash/gramless">github</a> · <a href="/-/about">about &amp; privacy</a> · <a href="/-/status">status</a></p>
   </section>
 {{else if .About}}
   <article class="information" aria-labelledby="about-title">
@@ -39,6 +39,19 @@
     <h2>report a problem</h2>
     <p><a href="https://github.com/catsovercash/gramless/issues/new?template=bug.yml">open a GitHub issue</a> with the public instagram link, your browser, and what happened. leave out credentials and signed media links.</p>
   </article>
+{{else if .Status}}
+  {{with .Status}}
+  <section class="information" aria-labelledby="status-title">
+    <h1 id="status-title">instance status</h1>
+    <dl class="status-details">
+      <dt>uptime</dt><dd>{{.Uptime}}</dd>
+      <dt>deployed revision</dt><dd>{{if .Revision}}<code>{{.Revision}}</code>{{else}}unknown{{end}}</dd>
+      <dt>instagram lookups</dt><dd>{{.Metadata}}</dd>
+      <dt>instagram media</dt><dd>{{.Media}}</dd>
+    </dl>
+    <p class="muted">based on recent requests from this instance.</p>
+  </section>
+  {{end}}
 {{else if .Profile}}
   {{with .Profile}}
   <section class="profile" aria-labelledby="profile-title">

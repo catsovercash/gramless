@@ -66,6 +66,7 @@ type site struct {
 }
 
 type pageData struct {
+	Status                *instanceStatus
 	About                 bool
 	Title, Message, Query string
 	NextPageURL           string
@@ -173,6 +174,7 @@ func newWebHandler(provider instagram.Provider, media *proxy.Handler, policy Cac
 	mux.HandleFunc("GET /-/about", func(w http.ResponseWriter, _ *http.Request) {
 		s.render(w, http.StatusOK, pageData{Title: "about and privacy", About: true})
 	})
+	mux.HandleFunc("GET /-/status", s.status)
 	mux.HandleFunc("GET /-/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})

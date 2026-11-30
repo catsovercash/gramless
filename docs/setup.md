@@ -109,3 +109,5 @@ publish your instance’s logging and retention policy beside its entry in `INST
 response percentiles are upper bounds from fixed timing buckets for upstream response headers. a percentile is null with no samples or when its bucket exceeds 120 seconds. `rejected_cdn_targets` counts provider-supplied media URLs rejected by the viewer or proxy. `rejected_cdn_redirects` counts redirects stopped by the proxy’s validation or hop limit. `rejected_media_references` counts invalid or expired Gramless references. `media_revalidations` counts fresh metadata reloads triggered by CDN failures, once per shared load.
 
 set `GRAMLESS_BUILD_REVISION` at Docker build time to publish the source commit in `build_revision`. for Compose, set it in `.env` before building. standalone builds use embedded Go build metadata when available.
+
+`/-/status` is public and shows uptime, deployed revision, and recent upstream outcomes. an active cooldown remains visible while it lasts. other upstream signals expire after five minutes. the page never makes upstream calls or exposes detailed metrics.

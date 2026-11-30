@@ -1187,3 +1187,41 @@ func (p *waitingMediaRefreshProvider) GetPost(ctx context.Context, shortcode str
 	}
 	return p.fixtureProvider.GetPost(ctx, shortcode)
 }
+
+func TestPublicStatusUsesLocalObservationsAndIgnoresVisitorLimits(t *testing.T) {
+	var calls atomic.Int32
+	provider := instagram.NewHTTPProvider(&http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{"Retry-After": {"30"}}, Body: http.NoBody}, nil
+	})}, "")
+	policy := testCachePolicy
+	policy.MetricsToken = "private-metrics-token"
+	policy.BuildRevision = "status-test-revision"
+	policy.ClientLimits.Requests = 1
+	h := New(provider, proxy.New(), policy)
+
+	home := testRequest(h, "/")
+	if !strings.Contains(home.Body.String(), `href="/-/status"`) {
+		t.Error("homepage does not link to status")
+	}
+	first := testRequest(h, "/-/status")
+	if first.Code != http.StatusOK || calls.Load() != 0 ||
+		strings.Count(first.Body.String(), "no recent observation") != 2 ||
+		!strings.Contains(first.Body.String(), "status-test-revision") {
+		t.Fatalf("initial status: %d with %d calls", first.Code, calls.Load())
+	}
+	if w := testRequest(h, "/sample"); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("upstream limit yielded %d", w.Code)
+	}
+	if w := testRequest(h, "/sample"); w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), "your connection has been rate limited") {
+		t.Fatalf("visitor limit yielded %d", w.Code)
+	}
+	w := testRequest(h, "/-/status")
+	body := w.Body.String()
+	if w.Code != http.StatusOK || !strings.Contains(body, "temporarily rate limited") ||
+		strings.Count(body, "no recent observation") != 1 || calls.Load() != 1 ||
+		strings.Contains(body, "private-metrics-token") || strings.Contains(body, "upstream_requests") ||
+		strings.Contains(body, "your connection has been rate limited") {
+		t.Fatalf("unexpected public status after limits, status %d and %d upstream calls", w.Code, calls.Load())
+	}
+}
