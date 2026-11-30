@@ -37,21 +37,32 @@ type HTTPProvider struct {
 }
 
 type FetchStats struct {
-	UpstreamRequests           uint64 `json:"upstream_requests"`
-	UpstreamRateLimited        uint64 `json:"upstream_429"`
-	UpstreamGraphQLRateLimited uint64 `json:"upstream_graphql_rate_limited"`
-	UpstreamLoginRequired      uint64 `json:"upstream_login_required"`
-	UpstreamTimeout            uint64 `json:"upstream_timeout"`
-	UpstreamNetworkError       uint64 `json:"upstream_network_error"`
-	UpstreamUnexpectedResponse uint64 `json:"upstream_unexpected_response"`
+	CooldownActive             bool       `json:"cooldown_active"`
+	CooldownRemainingMS        int64      `json:"cooldown_remaining_ms"`
+	CooldownUntil              *time.Time `json:"cooldown_until,omitempty"`
+	UpstreamRequests           uint64     `json:"upstream_requests"`
+	UpstreamRateLimited        uint64     `json:"upstream_429"`
+	UpstreamGraphQLRateLimited uint64     `json:"upstream_graphql_rate_limited"`
+	UpstreamLoginRequired      uint64     `json:"upstream_login_required"`
+	UpstreamTimeout            uint64     `json:"upstream_timeout"`
+	UpstreamNetworkError       uint64     `json:"upstream_network_error"`
+	UpstreamUnexpectedResponse uint64     `json:"upstream_unexpected_response"`
 }
 
 func (h *HTTPProvider) Stats() FetchStats {
-	return FetchStats{
+	stats := FetchStats{
 		UpstreamRequests: h.requests.Load(), UpstreamRateLimited: h.limited.Load(),
 		UpstreamGraphQLRateLimited: h.graphqlLimited.Load(), UpstreamLoginRequired: h.login.Load(), UpstreamTimeout: h.timeouts.Load(),
 		UpstreamNetworkError: h.network.Load(), UpstreamUnexpectedResponse: h.unexpected.Load(),
 	}
+	now := h.throttle.now()
+	if limit := h.throttle.cooldown(now); limit != nil {
+		stats.CooldownActive = true
+		stats.CooldownRemainingMS = max(1, limit.RetryAt.Sub(now).Milliseconds())
+		retryAt := limit.RetryAt.UTC()
+		stats.CooldownUntil = &retryAt
+	}
+	return stats
 }
 
 func (h *HTTPProvider) upstreamFailure(reason error) error {

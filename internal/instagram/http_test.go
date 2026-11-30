@@ -349,11 +349,11 @@ func TestUpstreamFailureDiagnostics(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var counts map[string]uint64
+			var counts map[string]json.RawMessage
 			if err := json.Unmarshal(encoded, &counts); err != nil {
 				t.Fatal(err)
 			}
-			if counts[tc.metric] != 1 || counts["upstream_requests"] != 1 {
+			if string(counts[tc.metric]) != "1" || string(counts["upstream_requests"]) != "1" {
 				t.Errorf("expected one %s and one upstream request, got %s", tc.metric, encoded)
 			}
 		})

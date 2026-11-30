@@ -75,6 +75,8 @@ keep gramless bound to loopback so public requests pass through the limits. if a
 
 open `http://localhost:8080/-/metrics` to see per-instance counters. compare them before and after a test. the metadata and media sections count incoming requests, upstream fetches, upstream 429s, and cache activity. media `bytes_served` counts response body bytes written for streams and cached previews. `active_streams` reports occupied upstream slots, and `stream_limit_rejections` counts new upstream fetches refused when all slots are busy. the metadata `response_429` counter also includes responses served during an active cooldown. the upstream metadata counters distinguish login redirects (`upstream_login_required`), timeouts (`upstream_timeout`), other transport errors (`upstream_network_error`), graphql rate limits (`upstream_graphql_rate_limited`), and unexpected status or content (`upstream_unexpected_response`).
 
+metadata `cooldown_active` reports an upstream rate-limit pause. `cooldown_remaining_ms` is its remaining time in milliseconds. `cooldown_until` is the UTC deadline and only appears during a pause.
+
 cache `hits` count retained results, `shared` counts requests that joined a fetch in progress, and `loads` counts new cache loads. the endpoint is reachable wherever gramless is exposed. it returns aggregate counts without ips, usernames, or urls. counters reset on restart.
 
 ## instagram provider

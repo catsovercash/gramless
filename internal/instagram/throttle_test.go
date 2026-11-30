@@ -3,6 +3,7 @@ package instagram
 import (
 	"context"
 	"errors"
+	"net/http"
 	"testing"
 	"time"
 )
@@ -72,5 +73,22 @@ func TestThrottleUsesConfiguredIntervalQueueAndCooldown(t *testing.T) {
 			t.Fatalf("configured cooldown returned %v, want %s", err, want)
 		}
 		now = now.Add(want)
+	}
+}
+
+func TestCooldownMetricsCountDownAndExpire(t *testing.T) {
+	p := NewHTTPProvider(&http.Client{}, "")
+	now := time.Unix(1000, 0)
+	p.throttle.now = func() time.Time { return now }
+	p.throttle.pause("12")
+	now = now.Add(3*time.Second + 250*time.Millisecond)
+	stats := p.Stats()
+	if !stats.CooldownActive || stats.CooldownRemainingMS != 8750 || stats.CooldownUntil == nil ||
+		!stats.CooldownUntil.Equal(time.Unix(1012, 0)) {
+		t.Fatalf("unexpected active cooldown: %+v", stats)
+	}
+	now = time.Unix(1012, 0)
+	if stats = p.Stats(); stats.CooldownActive || stats.CooldownRemainingMS != 0 || stats.CooldownUntil != nil {
+		t.Fatalf("unexpected expired cooldown: %+v", stats)
 	}
 }
