@@ -76,7 +76,7 @@
       <li>
         <a class="tile" id="post-{{.Shortcode}}" href="{{viewerLink (printf "/p/%s" .Shortcode) $.Profile.Username $.ProfileAfter}}" aria-label="{{if .Carousel}}carousel{{else if .Video}}video{{else}}post{{end}} {{.Shortcode}}{{if .Alt}}. {{.Alt}}{{end}}">
           {{with previewURL .ThumbnailURL}}<img src="{{.}}" alt="" loading="lazy" decoding="async">{{else}}<span class="tile-fallback">view post</span>{{end}}
-          {{if .Carousel}}<span class="tile-type" aria-hidden="true">carousel</span>{{else if .Video}}<span class="tile-type" aria-hidden="true">video</span>{{end}}
+          {{if .Carousel}}<span class="tile-type tile-type-carousel" aria-hidden="true"></span>{{else if .Video}}<span class="tile-type tile-type-video" aria-hidden="true"></span>{{end}}
         </a>
       </li>
       {{end}}

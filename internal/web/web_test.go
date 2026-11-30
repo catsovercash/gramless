@@ -207,11 +207,11 @@ func (p *pagingFixture) GetProfilePosts(_ context.Context, profile instagram.Pro
 	switch after {
 	case "next+/=":
 		return instagram.PostPage{
-			Posts:      []instagram.PostPreview{{Shortcode: "OlderPost12", ThumbnailURL: "https://a.cdninstagram.com/older.jpg"}},
+			Posts:      []instagram.PostPreview{{Shortcode: "OlderPost12", ThumbnailURL: "https://a.cdninstagram.com/older.jpg", Video: true}},
 			NextCursor: "last=/+",
 		}, p.pageError
 	case "last=/+":
-		return instagram.PostPage{Posts: []instagram.PostPreview{{Shortcode: "LastPost123"}}}, p.pageError
+		return instagram.PostPage{Posts: []instagram.PostPreview{{Shortcode: "LastPost123", Carousel: true}}}, p.pageError
 	default:
 		return instagram.PostPage{}, instagram.ErrNotFound
 	}
@@ -462,12 +462,17 @@ func TestOlderPostsLinkLoadsAndCachesOnePage(t *testing.T) {
 		!strings.Contains(first.Body.String(), `aria-label="next page"><span aria-hidden="true">›</span>`) {
 		t.Fatal("profile pagination should use chevrons with accessible page labels")
 	}
+	if strings.Contains(first.Body.String(), `class="tile-type`) {
+		t.Fatal("photo tile should have no media badge")
+	}
 	olderPath := olderPostsLink(t, first)
 	var lastPath string
 	for _, path := range []string{olderPath, strings.Replace(olderPath, "/sample?", "/SAMPLE?", 1)} {
 		older := testRequest(h, path)
 		body := older.Body.String()
 		if older.Code != 200 || !strings.Contains(body, `href="/p/OlderPost12?`) ||
+			!strings.Contains(body, `aria-label="video OlderPost12"`) ||
+			!strings.Contains(body, `<span class="tile-type tile-type-video" aria-hidden="true"></span>`) ||
 			!strings.Contains(body, `rel="next"`) ||
 			!strings.Contains(body, `rel="prev" href="/sample#posts"`) ||
 			strings.Contains(body, "newest posts") ||
@@ -481,6 +486,8 @@ func TestOlderPostsLinkLoadsAndCachesOnePage(t *testing.T) {
 	}
 	last := testRequest(h, lastPath)
 	if last.Code != 200 || provider.pageCalls != 2 || !strings.Contains(last.Body.String(), `href="/p/LastPost123?`) ||
+		!strings.Contains(last.Body.String(), `aria-label="carousel LastPost123"`) ||
+		!strings.Contains(last.Body.String(), `<span class="tile-type tile-type-carousel" aria-hidden="true"></span>`) ||
 		strings.Contains(last.Body.String(), `rel="next"`) ||
 		!strings.Contains(last.Body.String(), `rel="prev" href="`+olderPath+`#posts"`) {
 		t.Fatalf("last batch: status %d, paging calls %d, body %s", last.Code, provider.pageCalls, last.Body)
