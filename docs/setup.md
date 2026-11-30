@@ -54,7 +54,7 @@ confirmed missing profiles and posts are cached for 30 seconds. when a refresh f
 
 ### public media limits with nginx
 
-include [media-zones.conf](nginx/media-zones.conf) in the nginx `http` context and [media-location.conf](nginx/media-location.conf) in the gramless HTTPS server block. edit the upstream port if you changed `GRAMLESS_PORT`. the policy allows five requests per second with a burst of 30 and up to six concurrent media requests per client IP. leave media access logging disabled by adding `access_log off;` inside the location.
+include [media-zones.conf](nginx/media-zones.conf) in the nginx `http` context and [media-location.conf](nginx/media-location.conf) in the gramless HTTPS server block. edit the upstream port if you changed `GRAMLESS_PORT`. the policy allows five requests per second with a burst of 30 and up to six concurrent media requests per client IP. the media location disables access logging and discards location-level error logs because nginx can include signed media references in both. keep query strings out of any other proxy, CDN, or log collector in front of gramless.
 
 keep gramless bound to loopback so public requests pass through the limits. if another trusted proxy fronts nginx, configure nginx to recover the client address only from that proxy.
 
