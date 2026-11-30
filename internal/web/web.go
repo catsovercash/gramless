@@ -207,7 +207,7 @@ func (s *site) home(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.render(w, http.StatusBadRequest, pageData{
-			Home: true, Query: query, Message: "enter a username, p/shortcode, or an instagram link.",
+			Home: true, Query: query, Message: "enter an instagram username, a post path like p/SHORTCODE, or an instagram link.",
 		})
 		return
 	}
@@ -226,7 +226,7 @@ func (s *site) profile(w http.ResponseWriter, r *http.Request) {
 	if token != "" {
 		after = s.readCursor(username, token)
 		if after == "" {
-			s.render(w, http.StatusBadRequest, pageData{Title: "invalid page", Message: "open the profile and use the arrows below the posts."})
+			s.render(w, http.StatusBadRequest, pageData{Title: "this page link is invalid or expired", Message: "reopen the profile and use the arrows below the posts."})
 			return
 		}
 		if r.Method == http.MethodHead {
@@ -435,9 +435,9 @@ func (s *site) writeErrorWithBack(w http.ResponseWriter, err error, back string)
 func (s *site) errorDetails(w http.ResponseWriter, err error) (status int, title, message string) {
 	switch {
 	case errors.Is(err, instagram.ErrNotFound):
-		return http.StatusNotFound, "page not found", "this profile or post could not be found."
+		return http.StatusNotFound, "page not found", "check the link. the profile, post, or highlight may have been removed."
 	case errors.Is(err, instagram.ErrPrivate):
-		return http.StatusForbidden, "private or restricted content", "this profile or post is unavailable to logged-out visitors."
+		return http.StatusForbidden, "private or restricted content", "instagram does not make this content available to visitors who are signed out."
 	case errors.Is(err, instagram.ErrRateLimited):
 		s.limited.Add(1)
 		var limited *instagram.RateLimitError
@@ -448,20 +448,20 @@ func (s *site) errorDetails(w http.ResponseWriter, err error) (status int, title
 			}
 			w.Header().Set("Retry-After", retryAt.Format(http.TimeFormat))
 		}
-		return http.StatusTooManyRequests, "this instance has been limited", "instagram lookups from this gramless instance are temporarily paused. please try again later."
+		return http.StatusTooManyRequests, "instagram lookups are paused on this instance", "this gramless instance has temporarily reached a limit on requests to instagram. try this page again later."
 	case errors.Is(err, instagram.ErrLoginRequired):
-		return http.StatusBadGateway, "instagram requested sign-in", "instagram requested sign-in from this gramless instance."
+		return http.StatusBadGateway, "instagram requested sign-in", "instagram requested sign-in from this gramless instance. this content is temporarily unavailable here."
 	case errors.Is(err, instagram.ErrUpstreamTimeout):
 		return http.StatusGatewayTimeout, "instagram timed out", "instagram took too long to respond. try again later."
 	case errors.Is(err, instagram.ErrUpstreamNetwork):
-		return http.StatusBadGateway, "instagram connection failed", "gramless could not complete its request to instagram. try again later."
+		return http.StatusBadGateway, "instagram connection failed", "this gramless instance could not connect to instagram. try again later."
 	case errors.Is(err, instagram.ErrUnexpectedResponse):
 		return http.StatusBadGateway, "unexpected instagram response", "gramless could not read instagram's response. try again later."
 	case errors.Is(err, instagram.ErrBusy):
 		w.Header().Set("Retry-After", "2")
-		return http.StatusServiceUnavailable, "gramless is busy", "the instance is handling several lookups. try again shortly."
+		return http.StatusServiceUnavailable, "gramless is busy", "this gramless instance is handling too many instagram lookups at once. try again shortly."
 	default:
-		return http.StatusBadGateway, "instagram unavailable", "instagram did not return public content. try again later."
+		return http.StatusBadGateway, "instagram unavailable", "gramless could not load this content from instagram. try again later."
 	}
 }
 

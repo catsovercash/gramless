@@ -366,7 +366,7 @@ func TestFirstCDNRetryAfterPausesNewMediaFetches(t *testing.T) {
 	if !h.Stats().MediaCooldownActive {
 		t.Fatal("expected active CDN cooldown")
 	}
-	if w := serve(); w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), "this instance has been limited") || w.Header().Get("Retry-After") != "80" || calls != 1 {
+	if w := serve(); w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), "instagram is temporarily limiting media requests from this gramless instance") || w.Header().Get("Retry-After") != "80" || calls != 1 {
 		t.Fatalf("cooldown response = %d %v after %d upstream calls", w.Code, w.Header(), calls)
 	}
 	now = now.Add(80 * time.Second)
@@ -403,7 +403,7 @@ func TestRepeatedCDNRateLimitsPauseNewMediaFetches(t *testing.T) {
 	if !h.Stats().MediaCooldownActive {
 		t.Fatal("expected active CDN cooldown")
 	}
-	if w := serve(); w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), "this instance has been limited") || w.Header().Get("Retry-After") != "51" && w.Header().Get("Retry-After") != "52" || calls != 2 {
+	if w := serve(); w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), "instagram is temporarily limiting media requests from this gramless instance") || w.Header().Get("Retry-After") != "51" && w.Header().Get("Retry-After") != "52" || calls != 2 {
 		t.Fatalf("cooldown response = %d %v after %d upstream calls", w.Code, w.Header(), calls)
 	}
 	now = now.Add(62 * time.Second)

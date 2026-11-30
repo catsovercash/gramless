@@ -211,29 +211,29 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil || len(query) != 1 || len(query["ref"]) != 1 {
-		http.Error(w, "a media reference is required.", http.StatusBadRequest)
+		http.Error(w, "open the post or highlight to get a media link.", http.StatusBadRequest)
 		return
 	}
 	ref := h.openReference(query.Get("ref"))
 	if ref.target == nil {
-		http.Error(w, "media reference is invalid or expired. reload the page.", http.StatusNotFound)
+		http.Error(w, "this media link is invalid or expired. reopen the post or highlight to get a new link.", http.StatusNotFound)
 		return
 	}
 	req, err := http.NewRequestWithContext(r.Context(), r.Method, ref.target.String(), nil)
 	if err != nil {
-		http.Error(w, "invalid media url.", http.StatusBadRequest)
+		http.Error(w, "gramless could not use this media link. reopen the post or highlight.", http.StatusBadRequest)
 		return
 	}
 	req.Header.Set("User-Agent", "Gramless/1.0")
 	req.Header.Set("Accept-Encoding", "identity")
 	if ranges := r.Header.Values("Range"); r.Method == http.MethodGet && len(ranges) > 0 {
 		if len(ranges) != 1 {
-			http.Error(w, "invalid byte range.", http.StatusBadRequest)
+			http.Error(w, "the requested part of the media is invalid. reopen the post and try again.", http.StatusBadRequest)
 			return
 		}
 		value := boundedRange(ranges[0], h.maxTransferBytes)
 		if value == "" {
-			http.Error(w, "invalid byte range.", http.StatusBadRequest)
+			http.Error(w, "the requested part of the media is invalid. reopen the post and try again.", http.StatusBadRequest)
 			return
 		}
 		req.Header.Set("Range", value)
@@ -304,7 +304,7 @@ func mediaCooldownResponse(remaining time.Duration) mediaFailure {
 	if remaining%time.Second != 0 {
 		seconds++
 	}
-	return mediaFailure{status: http.StatusTooManyRequests, message: "this instance has been limited. instagram is temporarily limiting media requests from this instance.",
+	return mediaFailure{status: http.StatusTooManyRequests, message: "instagram is temporarily limiting media requests from this gramless instance. try again shortly.",
 		retryAfter: strconv.FormatInt(int64(seconds), 10)}
 }
 
@@ -339,14 +339,14 @@ func (h *Handler) fetchMedia(req *http.Request) (*http.Response, mediaFailure) {
 	case h.streams <- struct{}{}:
 	default:
 		h.streamLimitRejections.Add(1)
-		return nil, mediaFailure{status: http.StatusServiceUnavailable, message: "gramless is busy. try again shortly."}
+		return nil, mediaFailure{status: http.StatusServiceUnavailable, message: "this gramless instance is handling too many media requests at once. try again shortly."}
 	}
 	h.admittedFetches.Add(1)
 	release := func() { <-h.streams }
 	resp, err := h.client.Do(req)
 	if err != nil {
 		release()
-		return nil, mediaFailure{status: http.StatusBadGateway, message: "media unavailable."}
+		return nil, mediaFailure{status: http.StatusBadGateway, message: "gramless could not load this media from instagram. try again later."}
 	}
 	resp.Body = mediaBody{ReadCloser: resp.Body, release: release}
 	if failure := h.observeCDNResponse(resp); failure.status != 0 {
@@ -388,7 +388,7 @@ func (h *Handler) validateMedia(req *http.Request, resp *http.Response) mediaFai
 	case http.StatusPartialContent:
 		span, ok := partialRangeSize(contentRange, req.Header.Get("Range"))
 		if !ok || (size >= 0 && size != span) {
-			return mediaFailure{status: http.StatusBadGateway, message: "invalid upstream byte range."}
+			return mediaFailure{status: http.StatusBadGateway, message: "instagram returned an unexpected part of the media. reopen the post and try again."}
 		}
 		size = span
 		resp.ContentLength = span
@@ -396,22 +396,22 @@ func (h *Handler) validateMedia(req *http.Request, resp *http.Response) mediaFai
 		if !unsatisfiedRange.MatchString(contentRange) {
 			contentRange = ""
 		}
-		return mediaFailure{status: resp.StatusCode, message: "range unavailable.", contentRange: contentRange}
+		return mediaFailure{status: resp.StatusCode, message: "that part of the media is unavailable. reload the post before seeking again.", contentRange: contentRange}
 	case http.StatusForbidden, http.StatusNotFound, http.StatusGone:
 		h.recordUnavailableMedia(req.URL.String())
-		return mediaFailure{status: http.StatusGone, message: "instagram media expired or was removed. reopen the original post or highlight later for a fresh link."}
+		return mediaFailure{status: http.StatusGone, message: "instagram rejected this media link. reopen the post or highlight so gramless can check for a fresh link."}
 	case http.StatusTooManyRequests:
-		return mediaFailure{status: resp.StatusCode, message: "this instance has been limited. instagram is temporarily limiting media requests from this instance."}
+		return mediaFailure{status: resp.StatusCode, message: "instagram is temporarily limiting media requests from this gramless instance. try again shortly."}
 	default:
-		return mediaFailure{status: http.StatusBadGateway, message: "media unavailable."}
+		return mediaFailure{status: http.StatusBadGateway, message: "gramless could not load this media from instagram. try again later."}
 	}
 	if req.Method == http.MethodGet && size > h.maxTransferBytes {
-		return mediaFailure{status: http.StatusBadGateway, message: "media exceeds this instance's transfer limit."}
+		return mediaFailure{status: http.StatusBadGateway, message: "this file is larger than this gramless instance allows."}
 	}
 	contentType := resp.Header.Get("Content-Type")
 	encoding := resp.Header.Get("Content-Encoding")
 	if mediaExtension(contentType) == "" || (encoding != "" && !strings.EqualFold(encoding, "identity")) {
-		failure := mediaFailure{status: http.StatusBadGateway, message: "unsupported media response."}
+		failure := mediaFailure{status: http.StatusBadGateway, message: "instagram returned media in a format gramless cannot serve."}
 		if resp.StatusCode == http.StatusPartialContent {
 			failure.contentRange = contentRange
 		}

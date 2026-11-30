@@ -91,7 +91,7 @@
       </li>
       {{end}}
     </ul>
-    {{else if and .PostsUnavailable (not $.OlderPage)}}<p class="muted">posts are temporarily unavailable.</p>
+    {{else if and .PostsUnavailable (not $.OlderPage)}}<p class="muted">gramless could not load this profile’s posts. try again later.</p>
     {{else if $.OlderPage}}<p class="muted">no more public posts are available.</p>
     {{else}}<p class="muted">no public posts are available.</p>{{end}}
     {{if or $.PreviousPageURL $.NextPageURL}}
@@ -190,7 +190,7 @@
 
 {{define "post-media"}}
 {{if .Video}}
-<video controls playsinline preload="{{if .Slide}}none{{else}}metadata{{end}}"{{with mediaURL .Poster .ExpiresAt}} poster="{{.}}"{{end}} src="{{mediaURL .Src .ExpiresAt}}" aria-label="{{if .Alt}}{{.Alt}}{{else}}post video{{end}}">your browser cannot play this video.</video>
+<video controls playsinline preload="{{if .Slide}}none{{else}}metadata{{end}}"{{with mediaURL .Poster .ExpiresAt}} poster="{{.}}"{{end}} src="{{mediaURL .Src .ExpiresAt}}" aria-label="{{if .Alt}}{{.Alt}}{{else}}post video{{end}}">your browser does not support embedded video. use the download button if available.</video>
 {{else}}
 <img src="{{mediaURL .Src .ExpiresAt}}" alt="{{if .Alt}}{{.Alt}}{{else}}post image{{end}}" loading="lazy" decoding="async">
 {{end}}

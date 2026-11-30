@@ -162,7 +162,7 @@ func (h *Handler) fillPreview(w http.ResponseWriter, req *http.Request, key stri
 			var err error
 			image, expires, err = readPreview(resp)
 			if err != nil {
-				failure = mediaFailure{status: http.StatusBadGateway, message: "Media unavailable."}
+				failure = mediaFailure{status: http.StatusBadGateway, message: "gramless could not read this preview from instagram. try again later."}
 			}
 		}
 	}

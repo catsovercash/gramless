@@ -553,7 +553,7 @@ func TestOlderPostsRateLimitPreservesProfile(t *testing.T) {
 	h := New(provider, proxy.New(), testCachePolicy)
 	olderPath := olderPostsLink(t, testRequest(h, "/sample"))
 	w := testRequest(h, olderPath)
-	if w.Code != 429 || !strings.Contains(w.Body.String(), "this instance has been limited") ||
+	if w.Code != 429 || !strings.Contains(w.Body.String(), "instagram lookups are paused on this instance") ||
 		w.Header().Get("Retry-After") != wantHeader ||
 		!strings.Contains(w.Body.String(), "@sample") || strings.Contains(w.Body.String(), `rel="next"`) {
 		t.Fatalf("rate-limited page: status %d, body %s", w.Code, w.Body)
@@ -616,7 +616,7 @@ func TestProfileShowsBioWhenGridIsUnavailable(t *testing.T) {
 	h := New(&fixtureProvider{postsUnavailable: true}, proxy.New(), testCachePolicy)
 	w := testRequest(h, "/sample")
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "&lt;script&gt;x&lt;/script&gt;") ||
-		!strings.Contains(w.Body.String(), "posts are temporarily unavailable.") {
+		!strings.Contains(w.Body.String(), "gramless could not load this profile’s posts.") {
 		t.Fatalf("partial profile: status %d, body %s", w.Code, w.Body)
 	}
 }
@@ -901,6 +901,9 @@ func TestMetricsCountClientAdmissionRejections(t *testing.T) {
 		}
 		if w := testRequest(h, "/sample"); w.Code != want {
 			t.Fatalf("request %d returned %d, want %d", i+1, w.Code, want)
+		} else if want == http.StatusTooManyRequests && (!strings.Contains(w.Body.String(), "your connection has been rate limited") ||
+			!strings.Contains(w.Body.String(), "gramless is temporarily limiting page requests from your connection")) {
+			t.Fatal("visitor limit did not explain which connection is affected")
 		}
 	}
 	var metrics struct {
