@@ -98,9 +98,8 @@ main.shell { padding-block: clamp(1.5rem, 5vw, 3rem); }
   place-items: center;
   width: 1.55rem;
   height: 1.55rem;
-  border-radius: .25rem;
-  background: #0e0e0e;
   color: #fff;
+  filter: drop-shadow(0 0 2px #000) drop-shadow(0 1px 2px #000);
 }
 .tile-type-video::before {
   content: "";
@@ -111,13 +110,13 @@ main.shell { padding-block: clamp(1.5rem, 5vw, 3rem); }
 .tile-type-carousel::before, .tile-type-carousel::after {
   content: "";
   grid-area: 1 / 1;
-  width: .58rem;
-  height: .58rem;
+  box-sizing: border-box;
+  width: .7rem;
+  height: .7rem;
   border: 1px solid currentColor;
   border-radius: .1rem;
-  background: inherit;
 }
-.tile-type-carousel::before { translate: .13rem -.13rem; }
+.tile-type-carousel::before { border-width: 1px 1px 0 0; translate: .13rem -.13rem; }
 .tile-type-carousel::after { translate: -.13rem .13rem; }
 .tile-fallback { align-self: center; justify-self: center; text-align: center; font-size: .8rem; }
 .post-pages { display: flex; justify-content: center; margin-top: 1rem; }
