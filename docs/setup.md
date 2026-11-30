@@ -40,7 +40,7 @@ on an instagram 429 or a recognized graphql rate-limit response, new metadata fe
 
 two consecutive login-required responses also pause new metadata lookups for the configured base cooldown. further login-required responses extend protection at the next lookup after a pause. the triggering lookup still reports the sign-in requirement.
 
-two consecutive CDN 429 responses pause new media fetches separately from metadata lookups. the second response’s usable `Retry-After` determines the pause, with a one-minute fallback. cached previews remain available.
+a CDN 429 with a usable `Retry-After` pauses new media fetches immediately. without a usable header, two consecutive CDN 429 responses trigger a one-minute fallback. cached previews remain available.
 
 locally calculated cooldowns can add up to ten percent jitter, at most two seconds. metadata cooldowns stay within the configured maximum. valid positive upstream retry durations are preserved.
 

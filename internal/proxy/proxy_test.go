@@ -339,14 +339,51 @@ func TestPlaybackReferenceExpiresAtEarlierDeadline(t *testing.T) {
 	}
 }
 
+func TestFirstCDNRetryAfterPausesNewMediaFetches(t *testing.T) {
+	now := time.Unix(1000, 0)
+	calls := 0
+	h := newHandler(transportFunc(func(*http.Request) (*http.Response, error) {
+		calls++
+		if calls == 1 {
+			return &http.Response{StatusCode: http.StatusTooManyRequests, Body: http.NoBody,
+				Header: http.Header{"Retry-After": {"90"}}}, nil
+		}
+		return &http.Response{StatusCode: http.StatusOK, ContentLength: 3,
+			Header: http.Header{"Content-Type": {"image/jpeg"}}, Body: io.NopCloser(strings.NewReader("img"))}, nil
+	}))
+	h.now = func() time.Time { return now }
+	serve := func() *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, h.Reference("https://a.fbcdn.net/media.jpg", false), nil))
+		return w
+	}
+	{
+		if w := serve(); w.Code != http.StatusTooManyRequests {
+			t.Fatalf("upstream rate limit returned %d", w.Code)
+		}
+	}
+	now = now.Add(10 * time.Second)
+	if !h.Stats().MediaCooldownActive {
+		t.Fatal("expected active CDN cooldown")
+	}
+	if w := serve(); w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), "this instance has been limited") || w.Header().Get("Retry-After") != "80" || calls != 1 {
+		t.Fatalf("cooldown response = %d %v after %d upstream calls", w.Code, w.Header(), calls)
+	}
+	now = now.Add(80 * time.Second)
+	if h.Stats().MediaCooldownActive {
+		t.Fatal("expected expired CDN cooldown")
+	}
+	if w := serve(); w.Code != http.StatusOK || calls != 2 {
+		t.Fatalf("expired cooldown response = %d after %d upstream calls", w.Code, calls)
+	}
+}
 func TestRepeatedCDNRateLimitsPauseNewMediaFetches(t *testing.T) {
 	now := time.Unix(1000, 0)
 	calls := 0
 	h := newHandler(transportFunc(func(*http.Request) (*http.Response, error) {
 		calls++
 		if calls <= 2 {
-			return &http.Response{StatusCode: http.StatusTooManyRequests, Body: http.NoBody,
-				Header: http.Header{"Retry-After": {"90"}}}, nil
+			return &http.Response{StatusCode: http.StatusTooManyRequests, Body: http.NoBody}, nil
 		}
 		return &http.Response{StatusCode: http.StatusOK, ContentLength: 3,
 			Header: http.Header{"Content-Type": {"image/jpeg"}}, Body: io.NopCloser(strings.NewReader("img"))}, nil
@@ -366,10 +403,10 @@ func TestRepeatedCDNRateLimitsPauseNewMediaFetches(t *testing.T) {
 	if !h.Stats().MediaCooldownActive {
 		t.Fatal("expected active CDN cooldown")
 	}
-	if w := serve(); w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), "this instance has been limited") || w.Header().Get("Retry-After") != "80" || calls != 2 {
+	if w := serve(); w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), "this instance has been limited") || w.Header().Get("Retry-After") != "51" && w.Header().Get("Retry-After") != "52" || calls != 2 {
 		t.Fatalf("cooldown response = %d %v after %d upstream calls", w.Code, w.Header(), calls)
 	}
-	now = now.Add(80 * time.Second)
+	now = now.Add(62 * time.Second)
 	if h.Stats().MediaCooldownActive {
 		t.Fatal("expected expired CDN cooldown")
 	}
