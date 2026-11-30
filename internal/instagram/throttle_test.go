@@ -222,3 +222,57 @@ func TestConsecutiveRateLimitsIncludeRetryAfter(t *testing.T) {
 		t.Fatalf("reset streak = %d, want 0", got)
 	}
 }
+
+func TestConcurrentBudgetExhaustionRejectsQueuedAndNewLookups(t *testing.T) {
+	gate := newRequestThrottle(ThrottleConfig{Budget: 1, Window: time.Minute, QueueCapacity: 2})
+	now := time.Unix(1000, 0)
+	gate.now = func() time.Time { return now }
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	release, err := gate.acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued := make(chan struct{}, 1)
+	const arrivals = 32
+	results := make(chan error, arrivals+1)
+	lookup := func(ctx context.Context) {
+		done, err := gate.acquire(ctx)
+		if done != nil {
+			done()
+		}
+		results <- err
+	}
+	go lookup(queuedContext{Context: ctx, queued: queued})
+	select {
+	case <-queued:
+	case <-ctx.Done():
+		release()
+		t.Fatal("second lookup never queued")
+	}
+	if err := gate.charge(now); err != nil {
+		release()
+		t.Fatal(err)
+	}
+	for range arrivals {
+		go lookup(ctx)
+	}
+	check := func(err error) {
+		t.Helper()
+		var limit *RateLimitError
+		if !errors.As(err, &limit) || !limit.RetryAt.Equal(now.Add(time.Minute)) {
+			t.Errorf("got %v, want exhausted budget with rolling deadline", err)
+		}
+	}
+	for range arrivals {
+		check(<-results)
+	}
+	if got := len(gate.pending); got != 2 {
+		t.Errorf("queue occupancy = %d, want original two requests", got)
+	}
+	release()
+	check(<-results)
+	if stats := gate.rejectionStats(); stats.Budget != arrivals+1 || stats.QueueFull != 0 || len(gate.pending) != 0 {
+		t.Fatalf("unexpected final throttle state: %+v, pending=%d", stats, len(gate.pending))
+	}
+}
