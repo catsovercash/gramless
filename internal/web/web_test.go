@@ -637,6 +637,43 @@ func (*highlightsFixture) GetHighlight(_ context.Context, id string) (instagram.
 		Media: []instagram.Media{{URL: "https://a.cdninstagram.com/photo.jpg"}, {URL: "https://a.fbcdn.net/clip.mp4", Video: true}}}, nil
 }
 
+func TestHighlightViewerDistinguishesEmptyMediaFromMissingPage(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		upstreamStatus int
+		upstreamBody   string
+		wantStatus     int
+		wantMessage    string
+	}{
+		{
+			name:           "empty media connection",
+			upstreamStatus: http.StatusOK,
+			upstreamBody:   `<script type="application/json">{"data":{"xdt_api__v1__feed__reels_media__connection":{"edges":[]}}}</script>`,
+			wantStatus:     http.StatusForbidden,
+			wantMessage:    "this highlight isn’t available without signing in to instagram.",
+		},
+		{"not found", http.StatusNotFound, "", http.StatusNotFound, "page not found"},
+		{"gone", http.StatusGone, "", http.StatusNotFound, "page not found"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := instagram.NewHTTPProvider(&http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+				if want := "/stories/highlights/100123/"; r.URL.Path != want {
+					t.Errorf("upstream path = %q, want %q", r.URL.Path, want)
+				}
+				return &http.Response{StatusCode: tc.upstreamStatus, Body: io.NopCloser(strings.NewReader(tc.upstreamBody))}, nil
+			})}, "")
+			h := New(provider, proxy.New(), testCachePolicy)
+			w := testRequest(h, "/stories/highlights/100123?from=sample&highlights=2")
+			if w.Code != tc.wantStatus || !strings.Contains(w.Body.String(), tc.wantMessage) {
+				t.Errorf("viewer returned %d, want %d with %q", w.Code, tc.wantStatus, tc.wantMessage)
+			}
+			if !strings.Contains(w.Body.String(), `href="/sample?highlights=2#highlight-100123"`) {
+				t.Error("viewer lost its link back to the highlight on the profile")
+			}
+		})
+	}
+}
+
 func TestPublicHighlightRendersThroughMediaProxy(t *testing.T) {
 	h := New(&highlightsFixture{}, proxy.New(), testCachePolicy)
 	profile := testRequest(h, "/sample")

@@ -3,11 +3,15 @@ package instagram
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"regexp"
 	"strings"
 
 	"gramless/internal/proxy"
 )
+
+// ErrHighlightUnavailable means Instagram served a highlight page with an empty media connection.
+var ErrHighlightUnavailable = errors.New("Instagram highlight media unavailable")
 
 var highlightIDPattern = regexp.MustCompile(`^[0-9]{1,20}$`)
 
@@ -64,11 +68,16 @@ type highlightData struct {
 
 func (h *HTTPProvider) readHighlight(ctx context.Context, body []byte, id string) (StoryReel, error) {
 	found := false
+	empty := false
 	for _, result := range pageFields(body, "xdt_api__v1__feed__reels_media__connection") {
 		var connection struct {
 			Edges []struct{ Node json.RawMessage }
 		}
 		if result.hasErrors || json.Unmarshal(result.value, &connection) != nil || connection.Edges == nil {
+			continue
+		}
+		if len(connection.Edges) == 0 {
+			empty = true
 			continue
 		}
 		found = true
@@ -99,6 +108,9 @@ func (h *HTTPProvider) readHighlight(ctx context.Context, body []byte, id string
 	}
 	if found {
 		return StoryReel{}, ErrNotFound
+	}
+	if empty {
+		return StoryReel{}, ErrHighlightUnavailable
 	}
 	return StoryReel{}, h.upstreamFailure(ctx, ErrUnexpectedResponse)
 }

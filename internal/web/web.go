@@ -455,6 +455,8 @@ func (s *site) errorDetails(w http.ResponseWriter, err error) (status int, title
 	switch {
 	case errors.Is(err, instagram.ErrNotFound):
 		return http.StatusNotFound, "page not found", "check the link. the profile, post, or highlight may have been removed."
+	case errors.Is(err, instagram.ErrHighlightUnavailable):
+		return http.StatusForbidden, "highlight unavailable", "this highlight isn’t available without signing in to instagram."
 	case errors.Is(err, instagram.ErrPrivate):
 		return http.StatusForbidden, "private or restricted content", "instagram does not make this content available to visitors who are signed out."
 	case errors.Is(err, instagram.ErrRateLimited):
