@@ -182,20 +182,24 @@
   {{template "viewer-back" .BackURL}}
   {{template "media-gallery" .Gallery}}
 </div>
-<p class="media-recovery muted">media not loading? <a href="{{.Gallery.ReloadURL}}">reload this page</a> to check for a fresh link.</p>
+{{if not .Gallery.SlideReloadURLs}}{{template "media-recovery" .Gallery.ReloadURL}}{{end}}
+{{end}}
+
+{{define "media-recovery"}}
+<p class="media-recovery muted">media not loading? <a href="{{.}}">reload this page</a> to check for a fresh link.</p>
 {{end}}
 
 {{define "media-gallery"}}
     {{if gt .Count 1}}
     <div class="carousel-frame">
       <ol class="carousel{{if not .Paged}} carousel-photos{{end}}" role="list" aria-label="media carousel"{{if not .Paged}} tabindex="0"{{end}}>
-        {{range .Media}}
+        {{range $i, $media := .Media}}
         <li class="carousel-slide">
           {{if not $.Paged}}<span class="slide-target" id="slide-{{.Slide}}" hidden></span>{{end}}
           <div class="slide-media">
-            {{template "post-media" .}}
-            {{template "post-download" .}}
-            <span class="slide-count" aria-hidden="true">{{.Slide}} / {{$.Count}}</span>
+            {{template "post-media" $media}}
+            {{template "post-download" $media}}
+            <span class="slide-count"><span aria-hidden="true">{{.Slide}} / {{$.Count}}</span><span class="visually-hidden">slide {{.Slide}} of {{$.Count}}</span></span>
             {{$prev := $.PreviousURL}}{{$next := $.NextURL}}
             {{if not $.Paged}}
               {{if .Prev}}{{$prev = printf "#slide-%d" .Prev}}{{end}}
@@ -204,6 +208,7 @@
             {{if $prev}}<a class="slide-arrow slide-prev" href="{{$prev}}" aria-label="previous slide"><span aria-hidden="true">‹</span></a>{{end}}
             {{if $next}}<a class="slide-arrow slide-next" href="{{$next}}" aria-label="next slide"><span aria-hidden="true">›</span></a>{{end}}
           </div>
+          {{if $.SlideReloadURLs}}{{template "media-recovery" (index $.SlideReloadURLs $i)}}{{end}}
         </li>
         {{end}}
       </ol>

@@ -385,6 +385,35 @@ func TestPhotoCarouselArrowsTargetHiddenMarkers(t *testing.T) {
 	}
 }
 
+func TestPhotoCarouselReloadOpensTheSameSlide(t *testing.T) {
+	h := New(&fixtureProvider{postMedia: []instagram.Media{
+		{URL: "https://a.cdninstagram.com/first.jpg", Alt: "first photo"},
+		{URL: "https://a.cdninstagram.com/second.jpg", Alt: "second photo"},
+	}}, proxy.New(), testCachePolicy)
+	const path = "/p/AbCdEf12345"
+	const slidePath = path + "?from=sample&slide=2"
+	const slideLink = `href="/p/AbCdEf12345?from=sample&amp;slide=2">reload this page</a>`
+	w := testRequest(h, path+"?from=sample&after=invalid&next=https://example.test")
+	body := w.Body.String()
+	if w.Code != http.StatusOK || !strings.Contains(body, slideLink) || !strings.Contains(body, ">slide 2 of 2</span>") {
+		t.Errorf("photo gallery returned %d without the second slide's recovery link or accessible position", w.Code)
+	}
+	if strings.Contains(body, "after=invalid") || strings.Contains(body, "example.test") {
+		t.Error("gallery links kept unrecognized query values")
+	}
+
+	w = testRequest(h, slidePath)
+	body = w.Body.String()
+	if w.Code != http.StatusOK || !strings.Contains(body, `alt="second photo"`) || strings.Contains(body, `alt="first photo"`) {
+		t.Errorf("the second slide's URL returned %d without displaying just the second photo", w.Code)
+	}
+	for _, fragment := range []string{slideLink, `href="/p/AbCdEf12345?from=sample&amp;slide=1" aria-label="previous slide"`, `href="/sample#post-AbCdEf12345"`} {
+		if !strings.Contains(body, fragment) {
+			t.Errorf("the second slide is missing %q", fragment)
+		}
+	}
+}
+
 func TestVideoCarouselOnlyRendersTheSelectedSlide(t *testing.T) {
 	h := New(&pagingFixture{}, proxy.New(), testCachePolicy)
 	olderPath := olderPostsLink(t, testRequest(h, "/sample"))

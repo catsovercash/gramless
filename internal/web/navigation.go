@@ -74,22 +74,31 @@ func (s *site) galleryFor(r *http.Request, media []mediaView) galleryView {
 	}
 	link.RawQuery = params.Encode()
 	view := galleryView{Media: media, Count: len(media), ReloadURL: link.String()}
-	if len(media) < 2 || !slices.ContainsFunc(media, func(item mediaView) bool { return item.Video }) {
+	if len(media) < 2 {
 		return view
 	}
 
-	// Load a separate document so the browser unloads the previous video.
-	slide, err := strconv.Atoi(query.Get("slide"))
-	if err != nil || slide < 1 || slide > len(media) {
-		slide = 1
-	}
-	view.Paged = true
-	view.Media = media[slide-1 : slide]
 	slideURL := func(index int) string {
 		params.Set("slide", strconv.Itoa(index))
 		link.RawQuery = params.Encode()
 		return link.String()
 	}
+	slide, err := strconv.Atoi(query.Get("slide"))
+	exactSlide := err == nil && slide >= 1 && slide <= len(media)
+	if !exactSlide && !slices.ContainsFunc(media, func(item mediaView) bool { return item.Video }) {
+		view.SlideReloadURLs = make([]string, len(media))
+		for i := range media {
+			view.SlideReloadURLs[i] = slideURL(i + 1)
+		}
+		return view
+	}
+
+	// Explicit slide links select one item. Videos also need separate documents to stop playback on navigation.
+	if !exactSlide {
+		slide = 1
+	}
+	view.Paged = true
+	view.Media = media[slide-1 : slide]
 	view.ReloadURL = slideURL(slide)
 	if slide > 1 {
 		view.PreviousURL = slideURL(slide - 1)

@@ -255,6 +255,7 @@ video + .download-action { inset-block-end: 3rem; }
 .slide-prev { inset-inline-start: .65rem; }
 .slide-next { inset-inline-end: .65rem; }
 .slide-count { inset-block-start: .65rem; inset-inline-end: .65rem; padding: .2rem .55rem; border-radius: 1rem; background: #0e0e0edb; font-size: .8rem; font-variant-numeric: tabular-nums; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 @supports selector(::scroll-button(right)) {
   .carousel-photos:not(:has(.slide-target:target)) {
